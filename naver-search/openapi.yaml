@@ -6,8 +6,8 @@ info:
     documents (webkr), blog, and news.
   version: 1.0.0
 servers:
-  - url: http://localhost:8789
-    description: Replace with the actual host where server.py --serve is running.
+  - url: http://host.docker.internal:8789
+    description: naver-search server.py --serve, reachable from Dify's Docker containers.
 paths:
   /search:
     post:

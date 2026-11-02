@@ -8,8 +8,8 @@ info:
     JavaScript.
   version: 1.0.0
 servers:
-  - url: http://localhost:8787
-    description: Replace with the actual host where server.py --serve is running.
+  - url: http://host.docker.internal:8787
+    description: fetch-page server.py --serve, reachable from Dify's Docker containers.
 paths:
   /fetch:
     post:

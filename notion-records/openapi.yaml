@@ -8,8 +8,8 @@ info:
     record_id values returned by list_record may be passed back for updates.
   version: 2.0.0
 servers:
-  - url: http://localhost:8000
-    description: Replace with the actual host where server.py --serve is running.
+  - url: http://host.docker.internal:8788
+    description: notion-records server.py --serve, reachable from Dify's Docker containers.
 paths:
   /save_record:
     post:
