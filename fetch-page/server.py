@@ -347,21 +347,31 @@ def save_verified_table_events_to_cache(table_events: list[dict], current_url: s
     official/default source_type AND the current page is verified_official
     — source_type="user"/"search" is never trusted here even if the page
     happens to resolve as verified_official. A cache-write failure must
-    never break the actual /fetch response, hence the broad except."""
+    never break the actual /fetch response, hence the broad except.
+
+    A single cell can hold more than one date span (e.g. "정기접수: ...
+    특별추가: ..."), so table_events can have several events sharing the
+    same (row, label) -- collapse those to the last one (document order)
+    before upserting, one call per key. Upserting every span in sequence
+    would otherwise overwrite-then-immediately-revert the row within a
+    single fetch, writing spurious entries into the history table on
+    every single fetch even when nothing actually changed."""
     if source_type not in (None, "official"):
         return
     hostname = urllib.parse.urlsplit(current_url).hostname or ""
     if not is_verified_official(hostname):
         return
     exam_name = derive_base_domain(hostname)
+    by_key: dict[tuple[str, str], dict] = {}
     for ev in table_events:
-        if not ev.get("label"):
-            continue
+        if ev.get("label"):
+            by_key[(ev.get("row", ""), ev["label"])] = ev
+    for (row, label), ev in by_key.items():
         try:
             cache_store.upsert_cache_entry(
                 exam_name=exam_name,
-                row=ev.get("row", ""),
-                label=ev["label"],
+                row=row,
+                label=label,
                 start=_cache_date(ev.get("start")),
                 end=_cache_date(ev.get("end")),
                 text=ev.get("text"),
