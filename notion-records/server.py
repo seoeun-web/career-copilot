@@ -520,6 +520,26 @@ def build_schedule_properties(
     return props
 
 
+def find_existing_schedule_row(
+    token: str, db_id: str, title: str, start: str, end: str | None, cache_key: str | None
+) -> dict | None:
+    """Duplicate check for a new 일정 row: if cache_key is given, an exact
+    match on 보관함 키 is authoritative. Otherwise, same title + same date
+    (start and end) counts as "already saved"."""
+    if cache_key:
+        payload = {"filter": {"property": SCHEDULE_PROP_CACHE_KEY, "rich_text": {"equals": cache_key}}, "page_size": 1}
+        result = notion_request(token, "POST", f"/databases/{db_id}/query", payload)
+        results = result.get("results", [])
+        return results[0] if results else None
+
+    payload = {"filter": {"property": SCHEDULE_PROP_TITLE, "title": {"equals": title}}}
+    for page in paginate(token, "POST", f"/databases/{db_id}/query", payload):
+        date_prop = page.get("properties", {}).get(SCHEDULE_PROP_DATE, {}).get("date") or {}
+        if date_prop.get("start") == start and date_prop.get("end") == end:
+            return page
+    return None
+
+
 def save_schedule_create(token: str, db_id: str, title, date_value, category, memo, source, cache_key=None) -> dict:
     if not isinstance(title, str) or not title.strip():
         return save_fail("title 값이 올바르지 않습니다")
@@ -551,6 +571,23 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
 
     if category not in allowed:
         return save_fail(f"허용되지 않는 구분 (가능한 값: {', '.join(allowed)})")
+
+    try:
+        existing = find_existing_schedule_row(token, db_id, title, start, end, cache_key)
+    except PermissionError:
+        return save_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return save_fail(str(e))
+
+    if existing:
+        logger.info("schedule record already exists, not creating a duplicate")
+        return {
+            "success": False,
+            "already_exists": True,
+            "message": "저장 실패: 이미 저장된 일정입니다",
+            "record_id": existing.get("id"),
+            "page_url": existing.get("url", ""),
+        }
 
     props = build_schedule_properties(title, start, end, category, memo, source, cache_key)
     try:

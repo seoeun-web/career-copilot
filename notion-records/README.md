@@ -39,6 +39,11 @@ names (confirmed against the live database schema before implementing):
   it doesn't have to be an http(s) URL — non-URL text is still stored as
   given. `category` must be one of the database's current select options,
   checked live on every call — otherwise `"저장 실패: 허용되지 않는 구분 (가능한 값: ...)"`.
+  Before creating, checks for a duplicate: if `cache_key` was given, an
+  exact 보관함 키 match is authoritative; otherwise same title + same date
+  counts as a duplicate. A match returns
+  `{"success": false, "already_exists": true, "message": "저장 실패: 이미 저장된 일정입니다", "record_id": ..., "page_url": ...}`
+  (pointing at the existing row) instead of creating anything.
 - `action: "update"`: `record_id` (from `list_record`) plus any subset of
   `title` / `memo` / `date`. Only the given fields are touched.
   - `memo_mode`: `"replace"` (default) or `"append"` (adds a newline then

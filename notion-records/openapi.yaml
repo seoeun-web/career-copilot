@@ -133,6 +133,13 @@ paths:
                     description: 보관함 only — which upsert branch ran.
                   page_url: { type: string }
                   record_id: { type: string }
+                  already_exists:
+                    type: boolean
+                    description: >-
+                      일정 action="create" only — true if a matching row
+                      already existed (same cache_key, or same title+date
+                      when no cache_key was given) and nothing new was
+                      created; record_id/page_url point at the existing row.
                   before: { type: object }
                   after: { type: object }
                   need_choice: { type: boolean }
