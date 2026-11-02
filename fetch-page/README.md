@@ -39,6 +39,16 @@ covered by `example.com`).
 - Pages whose extracted text is very short relative to typical content
   are treated as JavaScript-only shells and return `상태: "읽을 수 없음"`
   (heuristic — this tool does not run a browser or execute JavaScript).
+- Only on such a thin page: a `<meta http-equiv="refresh">`, a JS
+  `location`/`document.location`/`window.location` assignment (or
+  `location.replace(...)`), or (as a last resort) a `<frame>`/`<iframe>`
+  `src` is pattern-matched (never executed) and followed, up to 3 hops,
+  re-validated against the allowlist/SSRF/login checks at every hop.
+  Matches inside `<!-- -->` or after `//` are ignored as dead code,
+  except the classic `<script><!-- ... --></script>` wrapper, which still
+  executes. This only fires when the current page is already too thin to
+  use (a `location.href` buried in a conditional on an otherwise
+  content-rich page is left alone, since it may never actually run).
 
 ## Date extraction
 
@@ -49,13 +59,23 @@ Two dates on the same line joined by `~` become one range event; other
 matches become single-date events (`start == end`). A line with no match
 produces no event. A page with no dates anywhere returns `events: []`.
 
+## Link extraction
+
+Every `<a href>` on the page (menu or body) whose resolved absolute URL
+is `https://` and on the domain allowlist (subdomains included) is
+returned as `{"text": ..., "url": ...}`, in document order, capped at 50.
+Links to disallowed domains, non-https links, `#fragment`/`javascript:`/
+`mailto:`/`tel:` links are dropped. Link text is the page's own text
+(only whitespace is collapsed) — never paraphrased.
+
 ## Response shape
 
 - Failures caught before any request is attempted (bad input, disallowed
   domain, non-https, private IP, blocked/too-many redirects) return
   `{"success": false, "message": "요청 실패: <reason>"}`.
 - An actual fetch attempt always returns `{"success": true, "상태": ...,
-  "source": ..., "fetchedAt": <KST ISO8601>, "events": [...], "message": ...}`.
+  "source": ..., "fetchedAt": <KST ISO8601>, "events": [...], "links": [...],
+  "message": ...}`.
 
 ## Register as a Dify custom tool
 

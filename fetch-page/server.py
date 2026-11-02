@@ -36,11 +36,23 @@ FETCH_TIMEOUT = 10
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 5
 JS_ONLY_TEXT_THRESHOLD = 200  # heuristic: fewer non-whitespace chars than this looks like a JS shell
+MAX_SOFT_REDIRECTS = 3  # meta-refresh / script-redirect / frame hops, separate from HTTP 3xx hops
 
 KST = ZoneInfo("Asia/Seoul")
 
 DATE_PATTERN = re.compile(r"\d{4}\.\d{1,2}\.\d{1,2}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}월\s*\d{1,2}일")
 LOGIN_URL_RE = re.compile(r"(?:^|[/.])(login|signin|sign-in|log-in)(?:[/?._-]|$)", re.IGNORECASE)
+
+META_REFRESH_RE = re.compile(
+    r'<meta\s+[^>]*http-equiv=["\']refresh["\'][^>]*content=["\']?[^"\';]*;\s*url=([^"\'>\s]+)',
+    re.IGNORECASE,
+)
+JS_LOCATION_ASSIGN_RE = re.compile(
+    r"(?:window\.location|document\.location|location)(?:\.href)?\s*=\s*['\"]([^'\"]+)['\"]",
+    re.IGNORECASE,
+)
+JS_LOCATION_REPLACE_RE = re.compile(r"location\.replace\(\s*['\"]([^'\"]+)['\"]\s*\)", re.IGNORECASE)
+FRAME_SRC_RE = re.compile(r'<i?frame\s+[^>]*\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 
 BLOCK_TAGS = {
     "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -59,7 +71,11 @@ class TextExtractor(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.chunks: list[str] = []
+        self.links: list[dict] = []
         self._skip_depth = 0
+        self._anchor_depth = 0
+        self._anchor_href: str | None = None
+        self._anchor_text_parts: list[str] = []
         self.has_password_input = False
 
     def handle_starttag(self, tag, attrs):
@@ -70,16 +86,28 @@ class TextExtractor(HTMLParser):
             attr_dict = dict(attrs)
             if (attr_dict.get("type") or "").lower() == "password":
                 self.has_password_input = True
+        if tag == "a":
+            if self._anchor_depth == 0:
+                self._anchor_href = dict(attrs).get("href")
+                self._anchor_text_parts = []
+            self._anchor_depth += 1
         if tag in BLOCK_TAGS:
             self.chunks.append("\n")
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
         if tag in SKIP_TAGS:
             self._skip_depth = max(0, self._skip_depth - 1)
             return
+        if tag == "a" and self._anchor_depth > 0:
+            self._anchor_depth -= 1
+            if self._anchor_depth == 0:
+                self.links.append({"href": self._anchor_href, "text": "".join(self._anchor_text_parts)})
+                self._anchor_href = None
+                self._anchor_text_parts = []
         if tag in BLOCK_TAGS:
             self.chunks.append("\n")
 
@@ -87,18 +115,37 @@ class TextExtractor(HTMLParser):
         if self._skip_depth:
             return
         self.chunks.append(data)
+        if self._anchor_depth > 0:
+            self._anchor_text_parts.append(data)
 
     def get_text(self) -> str:
         return "".join(self.chunks)
 
 
-def extract_text_and_login_flag(html_content: str) -> tuple[str, bool]:
+def extract_text_and_login_flag(html_content: str) -> tuple[str, bool, list[dict]]:
     parser = TextExtractor()
     try:
         parser.feed(html_content)
     except Exception:
         pass
-    return parser.get_text(), parser.has_password_input
+    return parser.get_text(), parser.has_password_input, parser.links
+
+
+def extract_links(raw_links: list[dict], base_url: str, allowed: set[str], limit: int = 50) -> list[dict]:
+    out = []
+    for link in raw_links:
+        href = (link.get("href") or "").strip()
+        if not href or href.startswith("#") or href.lower().startswith(("javascript:", "mailto:", "tel:")):
+            continue
+        absolute = urllib.parse.urljoin(base_url, href)
+        parsed = urllib.parse.urlsplit(absolute)
+        if parsed.scheme != "https" or not is_domain_allowed(parsed.hostname or "", allowed):
+            continue
+        text = re.sub(r"\s+", " ", link.get("text", "")).strip()
+        out.append({"text": text, "url": absolute})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def extract_events(text: str) -> list[dict]:
@@ -125,6 +172,70 @@ def extract_events(text: str) -> list[dict]:
 def looks_like_login_url(url: str) -> bool:
     parsed = urllib.parse.urlparse(url)
     return bool(LOGIN_URL_RE.search(parsed.path)) or bool(LOGIN_URL_RE.search(parsed.netloc))
+
+
+def _in_script_tag(html_text: str, pos: int) -> bool:
+    last_open = html_text.rfind("<script", 0, pos)
+    if last_open == -1:
+        return False
+    last_close = html_text.rfind("</script", 0, pos)
+    return last_open > last_close
+
+
+def _is_commented_out(html_text: str, pos: int) -> bool:
+    """True if `pos` is dead code: after `//` on its own line, or inside a
+    `<!-- -->` block that is NOT the classic "hide this <script> body from
+    old browsers" wrapper (which still executes and is not disabled).
+    A regex-only approximation (we never execute JS) — good enough to skip
+    the common case of a dead redirect left behind in a real comment."""
+    line_start = html_text.rfind("\n", 0, pos) + 1
+    if "//" in html_text[line_start:pos]:
+        return True
+    if _in_script_tag(html_text, pos):
+        return False
+    last_open = html_text.rfind("<!--", 0, pos)
+    last_close = html_text.rfind("-->", 0, pos)
+    return last_open > last_close
+
+
+def detect_soft_redirect(html_text: str, meaningful_len: int) -> tuple[str, str] | None:
+    """Pattern-match (never execute) a meta-refresh, JS location assignment, or a
+    frame/iframe that is plausibly the page's real content, in that priority order.
+    Matches inside comments are ignored.
+
+    Only considered on pages that are already too thin to stand on their own
+    (meaningful_len below the JS-only threshold). A content-rich page can
+    contain a `location.href = ...` buried in a conditional branch we have no
+    way to evaluate without running JS (e.g. an auth check that is false for
+    this particular page) — treating every such page as a redirect would
+    throw away real, already-readable content on a false pretext.
+    """
+    if meaningful_len >= JS_ONLY_TEXT_THRESHOLD:
+        return None
+
+    m = META_REFRESH_RE.search(html_text)
+    if m and not _is_commented_out(html_text, m.start()):
+        return "meta refresh", m.group(1).strip()
+
+    candidates = [
+        (mm.start(), mm.group(1))
+        for mm in JS_LOCATION_ASSIGN_RE.finditer(html_text)
+        if not _is_commented_out(html_text, mm.start())
+    ]
+    candidates += [
+        (mm.start(), mm.group(1))
+        for mm in JS_LOCATION_REPLACE_RE.finditer(html_text)
+        if not _is_commented_out(html_text, mm.start())
+    ]
+    if candidates:
+        candidates.sort(key=lambda c: c[0])
+        return "script redirect", candidates[-1][1].strip()
+
+    for mm in FRAME_SRC_RE.finditer(html_text):
+        if not _is_commented_out(html_text, mm.start()):
+            return "frame/iframe", mm.group(1).strip()
+
+    return None
 
 
 # --- allowlist / SSRF guards ----------------------------------------------
@@ -189,13 +300,20 @@ def normalize_url(url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
 
 
-def _result(status: str, source: str, message: str, events: list[dict] | None = None) -> dict:
+def _result(
+    status: str,
+    source: str,
+    message: str,
+    events: list[dict] | None = None,
+    links: list[dict] | None = None,
+) -> dict:
     return {
         "success": True,
         "상태": status,
         "source": source,
         "fetchedAt": datetime.now(KST).isoformat(),
         "events": events or [],
+        "links": links or [],
         "message": message,
     }
 
@@ -210,8 +328,10 @@ def fetch_page(url) -> dict:
 
     current_url = normalize_url(url)
     opener = urllib.request.build_opener(_NoRedirect)
+    http_redirects_used = 0
+    soft_redirects_used = 0
 
-    for _ in range(MAX_REDIRECTS + 1):
+    while True:
         reason = validate_url_or_reason(current_url)
         if reason:
             return _fail(reason)
@@ -224,10 +344,13 @@ def fetch_page(url) -> dict:
             resp = opener.open(req, timeout=FETCH_TIMEOUT)
         except urllib.error.HTTPError as e:
             if e.code in (301, 302, 303, 307, 308):
+                if http_redirects_used >= MAX_REDIRECTS:
+                    return _fail("리다이렉트가 너무 많습니다")
                 location = e.headers.get("Location")
                 if not location:
                     return _result("읽을 수 없음", url, f"리다이렉트 응답에 Location이 없습니다 (status={e.code})")
                 current_url = normalize_url(urllib.parse.urljoin(current_url, location))
+                http_redirects_used += 1
                 continue
             return _result("읽을 수 없음", url, f"HTTP 오류 (status={e.code})")
         except TimeoutError:
@@ -252,17 +375,30 @@ def fetch_page(url) -> dict:
             except LookupError:
                 html_text = body.decode("utf-8", errors="replace")
 
-        text, has_password_input = extract_text_and_login_flag(html_text)
+        text, has_password_input, raw_links = extract_text_and_login_flag(html_text)
         if has_password_input:
             return _result("로그인 필요", url, "로그인 폼이 감지됐습니다")
 
         meaningful_len = len(re.sub(r"\s+", "", text))
+
+        if soft_redirects_used < MAX_SOFT_REDIRECTS:
+            soft = detect_soft_redirect(html_text, meaningful_len)
+            if soft:
+                kind, target = soft
+                next_url = normalize_url(urllib.parse.urljoin(current_url, target))
+                if looks_like_login_url(next_url):
+                    return _result("로그인 필요", url, "로그인 페이지로 이동이 감지됐습니다")
+                if validate_url_or_reason(next_url) is None:
+                    logger.info("following a %s within the allowlist", kind)
+                    current_url = next_url
+                    soft_redirects_used += 1
+                    continue
+
         if meaningful_len < JS_ONLY_TEXT_THRESHOLD:
             return _result("읽을 수 없음", url, "자바스크립트 렌더링 페이지로 추정되어 본문을 읽을 수 없습니다")
 
-        return _result("읽음", url, "", events=extract_events(text))
-
-    return _fail("리다이렉트가 너무 많습니다")
+        links = extract_links(raw_links, current_url, get_allowed_domains())
+        return _result("읽음", url, "", events=extract_events(text), links=links)
 
 
 # --- HTTP server --------------------------------------------------------

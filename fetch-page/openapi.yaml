@@ -60,5 +60,17 @@ paths:
                         start: { type: string }
                         end: { type: string }
                         text: { type: string }
+                  links:
+                    type: array
+                    maxItems: 50
+                    description: >-
+                      Links on the page pointing to another page on an
+                      allowed domain (menu or body), in document order,
+                      capped at 50. Link text is verbatim from the page.
+                    items:
+                      type: object
+                      properties:
+                        text: { type: string }
+                        url: { type: string }
         "400":
           description: Malformed request body.
