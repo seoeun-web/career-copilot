@@ -1,0 +1,62 @@
+openapi: 3.1.0
+info:
+  title: Naver Search Tool
+  description: >-
+    Wraps the NAVER API HUB (Naver Cloud Platform) search API. Only
+    kind="web" (web-document / webkr search) is implemented so far.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8789
+    description: Replace with the actual host where server.py --serve is running.
+paths:
+  /search:
+    post:
+      operationId: naver_search
+      summary: Search Naver and return title/link/summary/domain per result
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  description: Search query text.
+                kind:
+                  type: string
+                  enum: ["web"]
+                  description: Search type. Only "web" (webkr) is supported currently. Defaults to "web".
+                display:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  description: Number of results to return. Defaults to 10.
+      responses:
+        "200":
+          description: >-
+            On success, the matched results. On failure (bad input,
+            unsupported kind, missing credentials, Naver API error),
+            `{"success": false, "message": "검색 실패: <reason>"}`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  query: { type: string }
+                  kind: { type: string }
+                  총건수: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        제목: { type: string }
+                        링크: { type: string }
+                        요약: { type: string }
+                        도메인: { type: string }
+                  message: { type: string }
+        "400":
+          description: Malformed request body.

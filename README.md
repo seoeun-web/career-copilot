@@ -5,13 +5,14 @@ Standalone HTTP tool servers meant to be registered as Dify custom tools
 
 - `notion-records/` — `save_record`/`list_record` (port 8788, default)
 - `fetch-page/` — `fetch_page` (port 8787, default)
+- `naver-search/` — `naver_search` (port 8789, default)
 
 Each tool reads its own `.env` (gitignored) for secrets/config.
 
-## Running both together
+## Running them together
 
-`start-tool-servers.sh` starts both servers, each sourcing its own
-`.env`, and supervises them (stopping both if either exits):
+`start-tool-servers.sh` starts all three servers, each sourcing its own
+`.env`, and supervises them (stopping the rest if any one exits):
 
 ```bash
 ./start-tool-servers.sh

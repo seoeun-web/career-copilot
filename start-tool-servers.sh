@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Starts the notion-records (8788) and fetch-page (8787) tool servers
-# together, each reading its own .env. Runs in the foreground as a
-# supervisor: if either child exits, the other is stopped and this
-# script exits too. Intended both for manual use and as the ExecStart
-# of a systemd --user service (see ../README or the unit file).
+# Starts the notion-records (8788), fetch-page (8787), and naver-search
+# (8789) tool servers together, each reading its own .env. Runs in the
+# foreground as a supervisor: if any child exits, the rest are stopped
+# and this script exits too. Intended both for manual use and as the
+# ExecStart of a systemd --user service (see ../README or the unit file).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,6 +13,7 @@ mkdir -p "$STATE_DIR"
 declare -A DEFAULT_PORTS=(
   [notion-records]=8788
   [fetch-page]=8787
+  [naver-search]=8789
 )
 
 PIDS=()
