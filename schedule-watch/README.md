@@ -20,15 +20,18 @@ nothing here or in the shared store serves the `.db` file over HTTP.
 1. Loads every row from the local schedule-cache SQLite store and groups
    them by 출처 (source URL) — also folds in every distinct 출처링크
    already used in the main 일정 database, so nothing obviously relevant
-   is skipped, even though only cache rows (which carry 회차/항목) can
-   actually be compared against freshly fetched events.
+   is skipped, even though only cache rows (which carry group/회차/항목)
+   can actually be compared against freshly fetched events. The fetch it
+   makes passes along the cache rows' own `exam_name`, so fetch-page's own
+   auto-save (triggered by that same call) doesn't fork off a second,
+   differently-named copy of the same rows.
 2. For each distinct source URL, calls the already-running fetch-page
    tool (`FETCH_PAGE_URL`, default `http://127.0.0.1:8787/fetch`) once.
    - **Page unreadable** (fetch fails, or 상태 isn't "읽음"): every cache
      row for that URL gets 상태 = "확인 실패" and 마지막 확인일 bumped.
      Nothing else is touched.
-   - **Page readable**: each cache row's (회차, 항목) is looked up among
-     the fetched `events`.
+   - **Page readable**: each cache row's (group, 회차, 항목) is looked up
+     among the fetched `events`.
      - Same date as before → 상태 = "정상", 마지막 확인일 bumped.
      - Different date → 상태 = "변경됨", 날짜/원문/마지막 확인일 updated,
        and:
@@ -37,7 +40,7 @@ nothing here or in the shared store serves the `.db` file over HTTP.
          exists with 보관함 키 = `"{시험명}::{회차}::{항목}"`, that row's
          날짜 is corrected and its 메모 gets a line appended:
          `변경: <이전> → <새> (<오늘, KST> 자동 확인)`.
-     - (회차, 항목) not found on the page this run → left untouched
+     - (group, 회차, 항목) not found on the page this run → left untouched
        (could be a session that already dropped off the table — not
        guessed at).
 

@@ -141,8 +141,17 @@ def rich_text_of(text: str) -> list[dict]:
 # --- fetch-page client --------------------------------------------------
 
 
-def fetch_page(url: str) -> dict:
-    payload = json.dumps({"url": url}).encode("utf-8")
+def fetch_page(url: str, exam_name: str | None = None) -> dict:
+    """exam_name, when given, is passed straight through to fetch-page so
+    its own auto-save (triggered by this same call, independent of the
+    explicit upserts below) writes under the same 시험명 these cache rows
+    already use — otherwise it would default to the per-domain name and
+    fork off a second, diverging set of rows for a page whose exam_name
+    was originally set to something custom (e.g. "HSK 지필")."""
+    body: dict = {"url": url}
+    if exam_name:
+        body["exam_name"] = exam_name
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         FETCH_PAGE_URL, data=payload, method="POST", headers={"Content-Type": "application/json"}
     )
@@ -234,7 +243,7 @@ def main() -> None:
 
     for source, rows in by_source.items():
         try:
-            result = fetch_page(source)
+            result = fetch_page(source, exam_name=rows[0]["exam_name"] if rows else None)
         except (urllib.error.URLError, OSError) as e:
             logger.warning("could not reach fetch-page for a source: %s", e)
             result = {"success": False}
@@ -243,7 +252,7 @@ def main() -> None:
             for row in rows:
                 try:
                     cache_store.upsert_cache_entry(
-                        exam_name=row["exam_name"], row=row["row"], label=row["label"],
+                        exam_name=row["exam_name"], group=row["group"], row=row["row"], label=row["label"],
                         start=row["start"], end=row["end"], text=row["text"], source=row["source"],
                         status=CACHE_STATUS_FAILED,
                     )
@@ -255,20 +264,20 @@ def main() -> None:
         verified = bool(result.get("verified_official"))
         # A single cell can hold more than one date span (e.g. "정기접수: ...
         # 특별추가: ..."), producing multiple events with the same
-        # (row, label) — the cache's auto-save (fetch-page's
-        # save_verified_table_events_to_cache) upserts in document order,
-        # so the *last* span for a key is what ends up stored. Mirror that
-        # here (plain overwrite, not setdefault) so comparing against the
-        # cache doesn't manufacture a spurious "change" out of picking a
+        # (group, row, label) — the cache's auto-save (fetch-page's
+        # save_verified_events_to_cache) upserts in document order, so the
+        # *last* span for a key is what ends up stored. Mirror that here
+        # (plain overwrite, not setdefault) so comparing against the cache
+        # doesn't manufacture a spurious "change" out of picking a
         # different span than the one actually cached.
-        by_key: dict[tuple[str, str], dict] = {}
+        by_key: dict[tuple[str, str, str], dict] = {}
         for ev in result.get("events", []):
             if "row" in ev:
-                by_key[(ev["row"], ev.get("label", ""))] = ev
+                by_key[(ev.get("group", ""), ev["row"], ev.get("label", ""))] = ev
 
         for cache_row in rows:
             checked += 1
-            ev = by_key.get((cache_row["row"], cache_row["label"]))
+            ev = by_key.get((cache_row["group"], cache_row["row"], cache_row["label"]))
             if ev is None:
                 # That 회차/항목 wasn't found on the page this run (e.g. an
                 # expired session dropped off the table) — leave it as-is
@@ -284,7 +293,8 @@ def main() -> None:
             if new_start == cache_row["start"] and new_end == cache_row["end"]:
                 try:
                     cache_store.upsert_cache_entry(
-                        exam_name=cache_row["exam_name"], row=cache_row["row"], label=cache_row["label"],
+                        exam_name=cache_row["exam_name"], group=cache_row["group"],
+                        row=cache_row["row"], label=cache_row["label"],
                         start=cache_row["start"], end=cache_row["end"], text=cache_row["text"],
                         source=cache_row["source"], status=CACHE_STATUS_OK,
                     )
@@ -302,7 +312,8 @@ def main() -> None:
 
             try:
                 cache_store.upsert_cache_entry(
-                    exam_name=cache_row["exam_name"], row=cache_row["row"], label=cache_row["label"],
+                    exam_name=cache_row["exam_name"], group=cache_row["group"],
+                    row=cache_row["row"], label=cache_row["label"],
                     start=new_start, end=new_end, text=ev.get("text"), source=cache_row["source"],
                     status=CACHE_STATUS_CHANGED,
                 )

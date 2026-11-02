@@ -140,19 +140,31 @@ the response smaller.
 ## Schedule-cache auto-save (보관함)
 
 When `source_type` is `"official"` (default) **and** the fetched page
-resolves as `verified_official`, every **table** event with a non-empty
-`label` is automatically upserted (by 시험명+회차+항목, 시험명 derived from
-the page's own `derive_base_domain(hostname)`) into the local SQLite
-시험 일정 보관함 store at `../data/schedule_cache.db`, via the shared
-`../schedule_cache_store.py` module (`upsert_cache_entry`) — dt/dd- and
-free-text-sourced events are never auto-saved (they have no `row`, which
-the cache's 시험명+회차+항목 key needs to stay unique per session).
-[notion-records](../notion-records/)' `list_record type="보관함"` reads
-from that same store. `source_type: "user"/"search"` never writes to it,
-even if the page happens to verify as official. A cache-write failure is
-logged but never affects the `/fetch` response. This is the *only*
-automatic writer to the cache — see that module's docstring for the
-other one (schedule-watch).
+resolves as `verified_official`, every event with a non-empty `label` —
+table, dt/dd, or free text alike — is automatically upserted (by
+시험명+group+회차+항목) into the local SQLite 시험 일정 보관함 store at
+`../data/schedule_cache.db`, via the shared `../schedule_cache_store.py`
+module (`upsert_cache_entry`). [notion-records](../notion-records/)'
+`list_record type="보관함"` reads from that same store. `source_type:
+"user"/"search"` never writes to it, even if the page happens to verify
+as official. A cache-write failure is logged but never affects the
+`/fetch` response. This is the *only* automatic writer to the cache — see
+that module's docstring for the other one (schedule-watch).
+
+- **시험명 (exam_name)**: the optional `exam_name` request field, used
+  verbatim as the save key's 시험명 — it never affects any date value.
+  Omit it to fall back to a friendly per-domain default (`DEFAULT_EXAM_NAMES`
+  in `server.py`, e.g. `hsk-korea.co.kr` -> `"HSK"`, `toeic.co.kr` ->
+  `"TOEIC"`), or the bare domain if the site has none configured.
+- **group**: saved alongside 회차/항목 as part of the upsert key, so a
+  page with no table at all (e.g. a plain exam-info page whose blocks are
+  only distinguished by their headings) doesn't collide different blocks'
+  같은-label events into one row — see "Date extraction" above for what
+  `group` is.
+- A date that couldn't be normalized (e.g. no year, like `"11월 16일"`)
+  is saved with `start`/`end` left unset — `text` still keeps the literal
+  value fetch-page found, so nothing is silently lost even when the date
+  itself can't be compared/sorted.
 
 ## Response shape
 

@@ -512,35 +512,45 @@ def _cache_date(s: str | None) -> str | None:
     return d.isoformat() if d else None
 
 
-def save_verified_table_events_to_cache(table_events: list[dict], current_url: str, source_type: str | None) -> None:
-    """The schedule cache's only automatic writer. Saves a table event
-    as-is (회차+항목 upsert) only when this fetch is for an
+def save_verified_events_to_cache(
+    events: list[dict], current_url: str, source_type: str | None, exam_name: str | None
+) -> None:
+    """The schedule cache's only automatic writer. Saves every event with
+    a non-empty label — table, dt/dd, or free text alike — as-is (upsert
+    by 시험명+group+회차+항목) only when this fetch is for an
     official/default source_type AND the current page is verified_official
     — source_type="user"/"search" is never trusted here even if the page
     happens to resolve as verified_official. A cache-write failure must
     never break the actual /fetch response, hence the broad except.
 
-    A single cell can hold more than one date span (e.g. "정기접수: ...
-    특별추가: ..."), so table_events can have several events sharing the
-    same (row, label) -- collapse those to the last one (document order)
-    before upserting, one call per key. Upserting every span in sequence
-    would otherwise overwrite-then-immediately-revert the row within a
-    single fetch, writing spurious entries into the history table on
-    every single fetch even when nothing actually changed."""
+    `exam_name` is the caller-supplied name (e.g. "HSK 지필"); falls back
+    to a friendly per-domain default (see DEFAULT_EXAM_NAMES), then the
+    bare domain if the site has no configured default. It is only ever
+    used as part of the cache's lookup key — it never touches any date
+    value.
+
+    Two events can share the same (group, row, label) — e.g. a table
+    cell with two date spans ("정기접수: ... 특별추가: ...") — so these are
+    collapsed to the last one (document order) before upserting, one call
+    per key. Upserting every one in sequence would otherwise
+    overwrite-then-immediately-revert the row within a single fetch,
+    writing spurious entries into the history table on every single fetch
+    even when nothing actually changed."""
     if source_type not in (None, "official"):
         return
     hostname = urllib.parse.urlsplit(current_url).hostname or ""
     if not is_verified_official(hostname):
         return
-    exam_name = derive_base_domain(hostname)
-    by_key: dict[tuple[str, str], dict] = {}
-    for ev in table_events:
+    resolved_exam_name = exam_name.strip() if isinstance(exam_name, str) and exam_name.strip() else default_exam_name(hostname)
+    by_key: dict[tuple[str, str, str], dict] = {}
+    for ev in events:
         if ev.get("label"):
-            by_key[(ev.get("row", ""), ev["label"])] = ev
-    for (row, label), ev in by_key.items():
+            by_key[(ev.get("group", ""), ev.get("row", ""), ev["label"])] = ev
+    for (group, row, label), ev in by_key.items():
         try:
             cache_store.upsert_cache_entry(
-                exam_name=exam_name,
+                exam_name=resolved_exam_name,
+                group=group,
                 row=row,
                 label=label,
                 start=_cache_date(ev.get("start")),
@@ -549,7 +559,7 @@ def save_verified_table_events_to_cache(table_events: list[dict], current_url: s
                 source=current_url,
             )
         except Exception:
-            logger.exception("보관함 저장 실패 (exam_name=%s)", exam_name)
+            logger.exception("보관함 저장 실패 (exam_name=%s)", resolved_exam_name)
 
 
 def prioritize_events(events: list[dict], today: date, limit: int) -> tuple[list[dict], int]:
@@ -668,6 +678,27 @@ def derive_base_domain(hostname: str) -> str:
     return last_two
 
 
+# Friendly default 보관함 시험명 per base domain, used only when a /fetch
+# call doesn't pass its own `exam_name` — a caller that does should still
+# prefer the page's own name (e.g. "HSK 지필") over the bare domain.
+DEFAULT_EXAM_NAMES = {
+    "hsk-korea.co.kr": "HSK",
+    "toeic.co.kr": "TOEIC",
+    "opic.or.kr": "OPIc",
+    "teps.or.kr": "TEPS",
+    "jlpt.or.kr": "JLPT",
+    "q-net.or.kr": "Q-Net",
+    "korcham.net": "상공회의소",
+    "historyexam.go.kr": "한국사능력검정시험",
+    "kpc.or.kr": "KPC",
+}
+
+
+def default_exam_name(hostname: str) -> str:
+    base = derive_base_domain(hostname)
+    return DEFAULT_EXAM_NAMES.get(base, base)
+
+
 def is_verified_official(hostname: str) -> bool:
     hostname = (hostname or "").lower()
     if hostname == "go.kr" or hostname.endswith(".go.kr"):
@@ -756,11 +787,13 @@ def _fail(reason: str) -> dict:
     return {"success": False, "message": f"요청 실패: {reason}"}
 
 
-def fetch_page(url, source_type: str | None = None) -> dict:
+def fetch_page(url, source_type: str | None = None, exam_name: str | None = None) -> dict:
     if not isinstance(url, str) or not url.strip():
         return _fail("url 값이 올바르지 않습니다")
     if source_type is not None and source_type not in ("official", "user", "search"):
         return _fail("source_type 값이 올바르지 않습니다 (official, user 또는 search)")
+    if exam_name is not None and not isinstance(exam_name, str):
+        return _fail("exam_name 값이 올바르지 않습니다")
 
     current_url = normalize_url(url)
 
@@ -869,10 +902,10 @@ def fetch_page(url, source_type: str | None = None) -> dict:
             )
 
         table_events = extract_table_events(page.tables)
-        save_verified_table_events_to_cache(table_events, current_url, source_type)
         labeled_events = extract_labeled_segment_events(page.labeled_segments)
         line_events = extract_line_events(page.grouped_lines())
         all_events = dedup_events(table_events + labeled_events + line_events)
+        save_verified_events_to_cache(all_events, current_url, source_type, exam_name)
         today = datetime.now(KST).date()
         capped_events, total_events = prioritize_events(all_events, today, MAX_EVENTS)
 
@@ -918,7 +951,9 @@ class FetchHandler(BaseHTTPRequestHandler):
             return
 
         logger.info("fetch request received")
-        self._send_json(200, fetch_page(data.get("url"), source_type=data.get("source_type")))
+        self._send_json(
+            200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"))
+        )
 
     def log_message(self, fmt: str, *args) -> None:
         logger.info("%s - %s", self.address_string(), fmt % args)

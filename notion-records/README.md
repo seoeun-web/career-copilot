@@ -62,7 +62,7 @@ names (confirmed against the live database schema before implementing):
 ## 보관함 (schedule cache) — read-only here
 
 Rows in a local SQLite database (`../data/schedule_cache.db`), one per
-(시험명, 회차, 항목), read through the shared
+(시험명, group, 회차, 항목), read through the shared
 [`../schedule_cache_store.py`](../schedule_cache_store.py) module: this
 tool only calls `list_cache_entries()` — there is **no save path for 보관함
 exposed to the model**. `save_record` has no `type="보관함"`.
@@ -74,10 +74,14 @@ through the same `upsert_cache_entry` function, with every update
 snapshotted into a history table first (see the module's docstring) so a
 bad write can be reverted by hand.
 
-- `list_record` requires `exam_name` and returns every 보관함 row for that
-  exam: `exam_name`, `row`, `label`, `date: {start, end?}`, `text`,
-  `source`, `last_checked`, `status` — no `page_url` (these rows are not
-  Notion pages).
+- `list_record` requires `exam_name` and returns every 보관함 row whose
+  saved exam_name *contains* that string (substring match — "HSK" also
+  returns "HSK 지필", "HSK IBT", ...), each with: `exam_name`, `group`
+  (the page's own enclosing heading at save time, "" if none), `row`,
+  `label`, `date: {start, end?}` (`null`/absent when fetch-page couldn't
+  normalize the source date — e.g. it had no year), `text`, `source`,
+  `last_checked`, `status` — no `page_url` (these rows are not Notion
+  pages).
 
 ## 변경 알림 (change notifications)
 

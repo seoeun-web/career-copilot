@@ -12,7 +12,7 @@ info:
     tool or by the model. The model never supplies a Notion page/database
     ID directly for creation; record_id/page_id values returned by
     list_record may be passed back for updates.
-  version: 4.0.0
+  version: 4.1.0
 servers:
   - url: http://host.docker.internal:8788
     description: notion-records server.py --serve, reachable from Dify's Docker containers.
@@ -152,10 +152,11 @@ paths:
                 exam_name:
                   type: string
                   description: >-
-                    보관함 전용, 필수. 이 시험명의 보관함 항목만 조회 (읽기 전용 —
-                    로컬 SQLite에서 조회하며, 각 행은 exam_name/row/label/date/
-                    text/source/last_checked/status를 담고 Notion page_url은
-                    없습니다).
+                    보관함 전용, 필수. 부분 일치 — "HSK"로 조회하면 "HSK 지필",
+                    "HSK IBT" 등 그 문자열을 포함하는 모든 시험명이 함께
+                    조회됩니다 (읽기 전용 — 로컬 SQLite에서 조회하며, 각 행은
+                    exam_name/group/row/label/date/text/source/last_checked/
+                    status를 담고 Notion page_url은 없습니다).
                 mark_read:
                   type: boolean
                   description: 변경 알림 전용. true면 반환한 항목을 모두 읽음 처리. 기본 false.

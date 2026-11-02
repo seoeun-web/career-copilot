@@ -741,6 +741,7 @@ def list_cache(exam_name) -> dict:
     rows = [
         {
             "exam_name": r["exam_name"],
+            "group": r["group"],
             "row": r["row"],
             "label": r["label"],
             "date": {"start": r["start"], **({"end": r["end"]} if r["end"] else {})},

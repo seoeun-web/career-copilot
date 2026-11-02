@@ -6,13 +6,15 @@ info:
     date/period mentions from its visible text. Never attempts to log in,
     never follows a redirect outside the allowlist, never evaluates
     JavaScript. Side effect: when source_type is "official" (default) and
-    the fetched page is verified_official, every table event that has a
-    non-empty label is automatically upserted (by 회차+항목) into the local
-    시험 일정 보관함 (schedule cache) store — this is the only way that store
-    is written to from a fetch; source_type "user"/"search" never writes to
-    it, even if that page happens to verify as official. This has no effect
-    on the request/response shape below.
-  version: 1.2.0
+    the fetched page is verified_official, every event (table, definition
+    list, or free text) with a non-empty label is automatically upserted
+    (by 시험명+group+회차+항목) into the local 시험 일정 보관함 (schedule
+    cache) store — this is the only way that store is written to from a
+    fetch; source_type "user"/"search" never writes to it, even if that
+    page happens to verify as official. 시험명 is exam_name if given, else
+    a per-domain default. This has no effect on the request/response shape
+    below.
+  version: 1.3.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
@@ -47,6 +49,14 @@ paths:
                     all stay within the requested URL's own site) still
                     apply. "user" and "search" behave identically; use
                     "search" for a link picked from search results.
+                exam_name:
+                  type: string
+                  description: >-
+                    Optional 보관함 시험명 (e.g. "HSK 지필") — used only as
+                    part of the cache's save key, never affects any date
+                    value. Omit to fall back to a per-domain default (e.g.
+                    hsk-korea.co.kr -> "HSK", toeic.co.kr -> "TOEIC"), or
+                    the bare domain if the site has no configured default.
       responses:
         "200":
           description: >-
