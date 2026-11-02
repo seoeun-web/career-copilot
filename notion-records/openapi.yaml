@@ -2,11 +2,14 @@ openapi: 3.1.0
 info:
   title: Notion Records Tool
   description: >-
-    Saves and lists two kinds of Notion records: "일정" (schedule rows in a
-    database) and "노트" (notes nested under a root page, located by path).
-    The model never supplies a Notion page/database ID directly for creation;
-    record_id values returned by list_record may be passed back for updates.
-  version: 2.0.0
+    Saves and lists Notion records: "일정" (schedule rows in a database),
+    "노트" (notes nested under a root page, located by path), "보관함" (a
+    cache of externally-sourced schedule facts, upserted by
+    시험명+회차+항목), and "변경 알림" (unread change notifications from the
+    daily schedule-watch check). The model never supplies a Notion
+    page/database ID directly for creation; record_id/page_id values
+    returned by list_record may be passed back for updates.
+  version: 3.0.0
 servers:
   - url: http://host.docker.internal:8788
     description: notion-records server.py --serve, reachable from Dify's Docker containers.
@@ -25,7 +28,7 @@ paths:
               properties:
                 type:
                   type: string
-                  enum: ["일정", "노트"]
+                  enum: ["일정", "노트", "보관함"]
                 action:
                   type: string
                   enum: ["create", "update"]
@@ -60,6 +63,36 @@ paths:
                 record_id:
                   type: string
                   description: action="update" 필수. list_record로 받은 Notion 페이지 ID.
+                cache_key:
+                  type: string
+                  description: >-
+                    일정. 보관함 항목과 연결하는 키(보통 "시험명::회차::항목").
+                    schedule-watch가 이 값으로 일정을 찾아 날짜 변경을 반영합니다.
+                exam_name:
+                  type: string
+                  description: '보관함 시험명 (예: "토익"). 시험명+row+label로 upsert됩니다.'
+                row:
+                  type: string
+                  description: 보관함 회차 (fetch_page 이벤트의 row, 원문 그대로).
+                label:
+                  type: string
+                  description: 보관함 항목 (fetch_page 이벤트의 label, 원문 그대로). 없으면 "".
+                start:
+                  type: string
+                  description: >-
+                    보관함 날짜 시작. fetch_page가 준 원문 형식("2026.10.31" 등)을
+                    그대로 받아 정규화합니다. 연도 없는 "M월 D일" 형식은 추정하지
+                    않고 날짜 속성을 비워 둡니다.
+                end:
+                  type: string
+                  description: 보관함 날짜 종료 (선택).
+                text:
+                  type: string
+                  description: 보관함 원문 (fetch_page 이벤트의 text, 수정 없이 저장).
+                status:
+                  type: string
+                  enum: ["정상", "변경됨", "확인 실패"]
+                  description: 보관함 상태. 생략하면 "정상".
                 page_path:
                   type: array
                   items: { type: string }
@@ -94,6 +127,10 @@ paths:
                 type: object
                 properties:
                   success: { type: boolean }
+                  action:
+                    type: string
+                    enum: ["created", "updated"]
+                    description: 보관함 only — which upsert branch ran.
                   page_url: { type: string }
                   record_id: { type: string }
                   before: { type: object }
@@ -126,11 +163,17 @@ paths:
               properties:
                 type:
                   type: string
-                  enum: ["일정", "노트", "페이지"]
+                  enum: ["일정", "노트", "페이지", "보관함", "변경 알림"]
                 page_path:
                   type: array
                   items: { type: string }
                   description: 페이지 타입에서 사용. 생략하면 루트 바로 아래를 조회.
+                exam_name:
+                  type: string
+                  description: 보관함 전용, 필수. 이 시험명의 보관함 항목만 조회.
+                mark_read:
+                  type: boolean
+                  description: 변경 알림 전용. true면 반환한 항목을 모두 읽음 처리. 기본 false.
       responses:
         "200":
           description: >-

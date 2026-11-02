@@ -7,10 +7,12 @@ custom tool (OpenAPI schema).
 ## Run
 
 ```bash
-export NOTION_TOKEN=secret_xxx          # required, never logged
-export RECORDS_DB_ID=<database_id>      # required for type="일정", never logged
-export NOTES_ROOT_PAGE_ID=<page_id>     # required for type="노트"/"페이지", never logged
-export PORT=8000                         # optional, defaults to 8000
+export NOTION_TOKEN=secret_xxx            # required, never logged
+export RECORDS_DB_ID=<database_id>        # required for type="일정", never logged
+export NOTES_ROOT_PAGE_ID=<page_id>       # required for type="노트"/"페이지", never logged
+export SCHEDULE_CACHE_DB_ID=<database_id> # required for type="보관함", never logged
+export CHANGE_LOG_PAGE_ID=<database_id>   # required for type="변경 알림" (a database ID despite the name), never logged
+export PORT=8000                           # optional, defaults to 8000
 python3 server.py --serve
 ```
 
@@ -48,6 +50,39 @@ names (confirmed against the live database schema before implementing):
   - `record_id` must belong to `RECORDS_DB_ID`, otherwise
     `"저장 실패: 해당 일정을 찾을 수 없음"`.
   - Response includes `before`/`after` snapshots of the changed fields.
+- `cache_key` (create or update): a free-form string, normally
+  `"{시험명}::{회차}::{항목}"`, that links this row to a 보관함 entry — see
+  [schedule-watch](../schedule-watch/) — stored in the 보관함 키 property.
+
+## 보관함 (schedule cache)
+
+Rows in the `SCHEDULE_CACHE_DB_ID` database, one per (시험명, 회차, 항목):
+시험명 (title), 회차/항목/원문 (rich_text), 날짜 (date), 출처 (url),
+마지막 확인일 (date), 상태 (select: 정상/변경됨/확인 실패). Designed to hold
+whatever [fetch-page](../fetch-page/)'s table-aware date extraction
+returns (`row`, `label`, `start`, `end`, `text`, `source`).
+
+- `save_record` **upserts** by 시험명+회차+항목 (`exam_name`, `row`,
+  `label`): updates the existing entry if one matches, else creates it.
+  `start`/`end` accept fetch-page's literal format (`"2026.10.31"` as well
+  as `"2026-10-31"`) and are normalized for the Notion date property; an
+  unparseable value (e.g. `"11월 7일"`, no year) just leaves 날짜 unset
+  rather than failing the save. `status` defaults to `"정상"`. Response:
+  `{"success": true, "action": "created"|"updated", "page_url": ...}`.
+- `list_record` requires `exam_name` and returns every 보관함 row for that
+  exam, each including `last_checked`.
+
+## 변경 알림 (change notifications)
+
+Rows in the `CHANGE_LOG_PAGE_ID` database (despite the env var's name,
+this is a database ID), written automatically by
+[schedule-watch](../schedule-watch/) whenever it detects a 보관함 date
+change: 제목/회차/항목/이전날짜/새날짜 (title/rich_text), 발생일시 (date),
+읽음 (checkbox).
+
+- `list_record` returns only unread (읽음 = false) entries, newest first.
+  Pass `mark_read: true` to mark every returned entry as read in the same
+  call.
 
 ## 노트 (note)
 

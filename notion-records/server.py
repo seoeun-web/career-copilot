@@ -20,7 +20,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
@@ -35,7 +35,28 @@ SCHEDULE_PROP_DATE = "날짜"
 SCHEDULE_PROP_CATEGORY = "구분"
 SCHEDULE_PROP_MEMO = "메모"
 SCHEDULE_PROP_SOURCE = "출처링크"
+SCHEDULE_PROP_CACHE_KEY = "보관함 키"
 DATE_CHANGE_REQUIRED_SOURCE = "사용자 직접 입력(공식 확인 안 됨)"
+
+CACHE_PROP_EXAM = "시험명"
+CACHE_PROP_ROW = "회차"
+CACHE_PROP_LABEL = "항목"
+CACHE_PROP_DATE = "날짜"
+CACHE_PROP_TEXT = "원문"
+CACHE_PROP_SOURCE = "출처"
+CACHE_PROP_LAST_CHECKED = "마지막 확인일"
+CACHE_PROP_STATUS = "상태"
+CACHE_STATUS_OK = "정상"
+CACHE_STATUS_CHANGED = "변경됨"
+CACHE_STATUS_FAILED = "확인 실패"
+
+CHANGELOG_PROP_TITLE = "제목"
+CHANGELOG_PROP_ROW = "회차"
+CHANGELOG_PROP_LABEL = "항목"
+CHANGELOG_PROP_OLD_DATE = "이전날짜"
+CHANGELOG_PROP_NEW_DATE = "새날짜"
+CHANGELOG_PROP_OCCURRED = "발생일시"
+CHANGELOG_PROP_READ = "읽음"
 
 KST = ZoneInfo("Asia/Seoul")
 WEEKDAY_KO = ["월", "화", "수", "목", "금", "토", "일"]
@@ -93,6 +114,20 @@ def get_notes_root_page_id() -> str:
     if not root_page_id:
         raise ConfigError("NOTES_ROOT_PAGE_ID environment variable is not set")
     return root_page_id
+
+
+def get_schedule_cache_db_id() -> str:
+    db_id = os.environ.get("SCHEDULE_CACHE_DB_ID")
+    if not db_id:
+        raise ConfigError("SCHEDULE_CACHE_DB_ID environment variable is not set")
+    return db_id
+
+
+def get_change_log_db_id() -> str:
+    db_id = os.environ.get("CHANGE_LOG_PAGE_ID")
+    if not db_id:
+        raise ConfigError("CHANGE_LOG_PAGE_ID environment variable is not set")
+    return db_id
 
 
 # --- low-level Notion client -------------------------------------------------
@@ -400,6 +435,25 @@ def validate_date_str(s) -> bool:
     return isinstance(s, str) and bool(DATE_RE.match(s))
 
 
+LOOSE_DATE_RE = re.compile(r"^(\d{4})[.\-](\d{1,2})[.\-](\d{1,2})$")
+
+
+def normalize_loose_date(s: str) -> str | None:
+    """Accepts fetch_page's raw date formats (e.g. "2026.10.31" as well as
+    "2026-10-31") and normalizes to "YYYY-MM-DD" for a Notion date
+    property. Returns None for anything else (e.g. "11월 7일", no year —
+    never guessed), so the caller can skip setting the date rather than
+    failing the whole save."""
+    m = LOOSE_DATE_RE.match(strip_wrapping(s, quotes=True))
+    if not m:
+        return None
+    y, mo, d = (int(g) for g in m.groups())
+    try:
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return None
+
+
 def normalize_date_input(date_value) -> tuple[str, str | None]:
     if not isinstance(date_value, str):
         logger.info("date validation failed: type=%s repr=%r", type(date_value).__name__, date_value)
@@ -448,7 +502,10 @@ def get_schedule_select_options(schema: dict) -> list[str]:
     return [o["name"] for o in prop.get("select", {}).get("options", [])]
 
 
-def build_schedule_properties(title: str, start: str, end: str | None, category: str, memo: str | None, source: str | None) -> dict:
+def build_schedule_properties(
+    title: str, start: str, end: str | None, category: str, memo: str | None, source: str | None,
+    cache_key: str | None = None,
+) -> dict:
     props = {
         SCHEDULE_PROP_TITLE: {"title": [{"type": "text", "text": {"content": title}}]},
         SCHEDULE_PROP_DATE: {"date": {"start": start, **({"end": end} if end else {})}},
@@ -458,10 +515,12 @@ def build_schedule_properties(title: str, start: str, end: str | None, category:
         props[SCHEDULE_PROP_MEMO] = {"rich_text": rich_text_from(memo)}
     if source:
         props[SCHEDULE_PROP_SOURCE] = {"url": source}
+    if cache_key:
+        props[SCHEDULE_PROP_CACHE_KEY] = {"rich_text": rich_text_from(cache_key)}
     return props
 
 
-def save_schedule_create(token: str, db_id: str, title, date_value, category, memo, source) -> dict:
+def save_schedule_create(token: str, db_id: str, title, date_value, category, memo, source, cache_key=None) -> dict:
     if not isinstance(title, str) or not title.strip():
         return save_fail("title 값이 올바르지 않습니다")
     try:
@@ -476,6 +535,8 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
         return save_fail("source 값이 올바르지 않습니다")
     if source is not None:
         source = strip_wrapping(source, angle_brackets=True)
+    if cache_key is not None and not isinstance(cache_key, str):
+        return save_fail("cache_key 값이 올바르지 않습니다")
 
     try:
         schema = fetch_schedule_schema(token, db_id)
@@ -491,7 +552,7 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
     if category not in allowed:
         return save_fail(f"허용되지 않는 구분 (가능한 값: {', '.join(allowed)})")
 
-    props = build_schedule_properties(title, start, end, category, memo, source)
+    props = build_schedule_properties(title, start, end, category, memo, source, cache_key)
     try:
         result = notion_request(token, "POST", "/pages", {"parent": {"database_id": db_id}, "properties": props})
     except PermissionError:
@@ -503,21 +564,26 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
     return {"success": True, "page_url": result.get("url", "")}
 
 
-def update_schedule(token: str, db_id: str, record_id, title, memo, memo_mode, date_value, source) -> dict:
+def update_schedule(
+    token: str, db_id: str, record_id, title, memo, memo_mode, date_value, source, cache_key=None
+) -> dict:
     if not isinstance(record_id, str) or not record_id.strip():
         return save_fail("record_id 값이 올바르지 않습니다")
 
     has_title = title is not None
     has_memo = memo is not None
     has_date = date_value is not None
+    has_cache_key = cache_key is not None
 
-    if not (has_title or has_memo or has_date):
+    if not (has_title or has_memo or has_date or has_cache_key):
         return save_fail("수정할 필드가 없습니다")
 
     if has_title and (not isinstance(title, str) or not title.strip()):
         return save_fail("title 값이 올바르지 않습니다")
     if has_memo and not isinstance(memo, str):
         return save_fail("memo 값이 올바르지 않습니다")
+    if has_cache_key and not isinstance(cache_key, str):
+        return save_fail("cache_key 값이 올바르지 않습니다")
 
     memo_mode = memo_mode or "replace"
     if memo_mode not in ("replace", "append"):
@@ -552,6 +618,7 @@ def update_schedule(token: str, db_id: str, record_id, title, memo, memo_mode, d
         "memo": before_memo,
         "date": props.get(SCHEDULE_PROP_DATE, {}).get("date"),
         "source": props.get(SCHEDULE_PROP_SOURCE, {}).get("url"),
+        "cache_key": plain_rich_text(props, SCHEDULE_PROP_CACHE_KEY),
     }
 
     patch_props: dict = {}
@@ -565,6 +632,10 @@ def update_schedule(token: str, db_id: str, record_id, title, memo, memo_mode, d
         combined = f"{before_memo}\n{memo}" if (memo_mode == "append" and before_memo) else memo
         patch_props[SCHEDULE_PROP_MEMO] = {"rich_text": rich_text_from(combined)}
         after["memo"] = combined
+
+    if has_cache_key:
+        patch_props[SCHEDULE_PROP_CACHE_KEY] = {"rich_text": rich_text_from(cache_key)}
+        after["cache_key"] = cache_key
 
     if has_date:
         patch_props[SCHEDULE_PROP_DATE] = {"date": {"start": start, **({"end": end} if end else {})}}
@@ -632,11 +703,200 @@ def list_schedule(token: str, db_id: str) -> dict:
                 "category": (props.get(SCHEDULE_PROP_CATEGORY, {}).get("select") or {}).get("name"),
                 "memo": "".join(t.get("plain_text", "") for t in props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", [])),
                 "source": props.get(SCHEDULE_PROP_SOURCE, {}).get("url"),
+                "cache_key": plain_rich_text(props, SCHEDULE_PROP_CACHE_KEY),
                 "page_url": page.get("url"),
             }
         )
 
     result = {"success": True, "기준일": today.isoformat(), "총건수": len(rows), "rows": rows}
+    if not rows:
+        result["message"] = "저장된 기록 없음"
+    return result
+
+
+# --- schedule cache (보관함) -------------------------------------------------
+
+
+def plain_rich_text(props: dict, prop_name: str) -> str:
+    return "".join(t.get("plain_text", "") for t in props.get(prop_name, {}).get("rich_text", []))
+
+
+def find_cache_entry(token: str, db_id: str, exam_name: str, row: str, label: str) -> dict | None:
+    payload = {
+        "filter": {
+            "and": [
+                {"property": CACHE_PROP_EXAM, "title": {"equals": exam_name}},
+                {"property": CACHE_PROP_ROW, "rich_text": {"equals": row}},
+                {"property": CACHE_PROP_LABEL, "rich_text": {"equals": label}},
+            ]
+        },
+        "page_size": 1,
+    }
+    result = notion_request(token, "POST", f"/databases/{db_id}/query", payload)
+    results = result.get("results", [])
+    return results[0] if results else None
+
+
+def build_cache_properties(
+    exam_name: str, row: str, label: str, start: str | None, end: str | None,
+    text: str | None, source: str | None, status: str, last_checked: str,
+) -> dict:
+    props = {
+        CACHE_PROP_EXAM: {"title": [{"type": "text", "text": {"content": exam_name}}]},
+        CACHE_PROP_ROW: {"rich_text": rich_text_from(row)},
+        CACHE_PROP_LABEL: {"rich_text": rich_text_from(label) if label else []},
+        CACHE_PROP_STATUS: {"select": {"name": status}},
+        CACHE_PROP_LAST_CHECKED: {"date": {"start": last_checked}},
+    }
+    if start:
+        props[CACHE_PROP_DATE] = {"date": {"start": start, **({"end": end} if end else {})}}
+    if text is not None:
+        props[CACHE_PROP_TEXT] = {"rich_text": rich_text_from(text)}
+    if source is not None:
+        props[CACHE_PROP_SOURCE] = {"url": source}
+    return props
+
+
+def save_cache_entry(
+    token: str, db_id: str, exam_name, row, label, start, end, text, source, status
+) -> dict:
+    if not isinstance(exam_name, str) or not exam_name.strip():
+        return save_fail("exam_name 값이 올바르지 않습니다")
+    if not isinstance(row, str) or not row.strip():
+        return save_fail("row 값이 올바르지 않습니다")
+    if label is not None and not isinstance(label, str):
+        return save_fail("label 값이 올바르지 않습니다")
+    label = label or ""
+
+    # fetch_page's dates are literal (e.g. "2026.10.31", or "11월 7일" with
+    # no year) — normalize what we can for the Notion date property, and
+    # silently leave it unset for anything else rather than fail the save
+    # (원문/상태 etc. are still worth recording even without a parsed date).
+    if start is not None:
+        if not isinstance(start, str):
+            return save_fail("start 값이 올바르지 않습니다")
+        start = normalize_loose_date(start)
+    if end is not None:
+        if not isinstance(end, str):
+            return save_fail("end 값이 올바르지 않습니다")
+        end = normalize_loose_date(end)
+
+    if text is not None and not isinstance(text, str):
+        return save_fail("text 값이 올바르지 않습니다")
+    if source is not None:
+        if not isinstance(source, str):
+            return save_fail("source 값이 올바르지 않습니다")
+        source = strip_wrapping(source, angle_brackets=True)
+
+    status = status or CACHE_STATUS_OK
+    if status not in (CACHE_STATUS_OK, CACHE_STATUS_CHANGED, CACHE_STATUS_FAILED):
+        return save_fail(
+            f"status 값이 올바르지 않습니다 (가능한 값: {CACHE_STATUS_OK}, {CACHE_STATUS_CHANGED}, {CACHE_STATUS_FAILED})"
+        )
+
+    today = datetime.now(KST).date().isoformat()
+    props = build_cache_properties(exam_name, row, label, start, end, text, source, status, today)
+
+    try:
+        existing = find_cache_entry(token, db_id, exam_name, row, label)
+        if existing:
+            result = notion_request(token, "PATCH", f"/pages/{existing['id']}", {"properties": props})
+            action = "updated"
+        else:
+            result = notion_request(
+                token, "POST", "/pages", {"parent": {"database_id": db_id}, "properties": props}
+            )
+            action = "created"
+    except PermissionError:
+        return save_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return save_fail(str(e))
+
+    logger.info("cache entry %s", action)
+    return {"success": True, "action": action, "page_url": result.get("url", "")}
+
+
+def list_cache(token: str, db_id: str, exam_name) -> dict:
+    if not isinstance(exam_name, str) or not exam_name.strip():
+        return list_fail("exam_name 값이 올바르지 않습니다")
+
+    try:
+        raw_rows = paginate(
+            token,
+            "POST",
+            f"/databases/{db_id}/query",
+            {"filter": {"property": CACHE_PROP_EXAM, "title": {"equals": exam_name}}},
+        )
+    except PermissionError:
+        return list_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return list_fail(str(e))
+
+    rows = []
+    for page in raw_rows:
+        props = page.get("properties", {})
+        date_prop = props.get(CACHE_PROP_DATE, {}).get("date") or {}
+        rows.append(
+            {
+                "exam_name": extract_title(page),
+                "row": plain_rich_text(props, CACHE_PROP_ROW),
+                "label": plain_rich_text(props, CACHE_PROP_LABEL),
+                "date": {"start": date_prop.get("start"), **({"end": date_prop.get("end")} if date_prop.get("end") else {})},
+                "text": plain_rich_text(props, CACHE_PROP_TEXT),
+                "source": props.get(CACHE_PROP_SOURCE, {}).get("url"),
+                "last_checked": (props.get(CACHE_PROP_LAST_CHECKED, {}).get("date") or {}).get("start"),
+                "status": (props.get(CACHE_PROP_STATUS, {}).get("select") or {}).get("name"),
+                "page_url": page.get("url"),
+            }
+        )
+
+    result = {"success": True, "총건수": len(rows), "rows": rows}
+    if not rows:
+        result["message"] = "저장된 기록 없음"
+    return result
+
+
+def list_change_log(token: str, db_id: str, mark_read: bool) -> dict:
+    try:
+        raw_rows = paginate(
+            token,
+            "POST",
+            f"/databases/{db_id}/query",
+            {
+                "filter": {"property": CHANGELOG_PROP_READ, "checkbox": {"equals": False}},
+                "sorts": [{"property": CHANGELOG_PROP_OCCURRED, "direction": "descending"}],
+            },
+        )
+    except PermissionError:
+        return list_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return list_fail(str(e))
+
+    rows = []
+    for page in raw_rows:
+        props = page.get("properties", {})
+        rows.append(
+            {
+                "title": extract_title(page),
+                "row": plain_rich_text(props, CHANGELOG_PROP_ROW),
+                "label": plain_rich_text(props, CHANGELOG_PROP_LABEL),
+                "old_date": plain_rich_text(props, CHANGELOG_PROP_OLD_DATE),
+                "new_date": plain_rich_text(props, CHANGELOG_PROP_NEW_DATE),
+                "occurred_at": (props.get(CHANGELOG_PROP_OCCURRED, {}).get("date") or {}).get("start"),
+                "page_url": page.get("url"),
+            }
+        )
+
+    if mark_read:
+        for page in raw_rows:
+            try:
+                notion_request(
+                    token, "PATCH", f"/pages/{page['id']}", {"properties": {CHANGELOG_PROP_READ: {"checkbox": True}}}
+                )
+            except (PermissionError, RuntimeError):
+                logger.warning("failed to mark a change-log entry as read")
+
+    result = {"success": True, "총건수": len(rows), "rows": rows}
     if not rows:
         result["message"] = "저장된 기록 없음"
     return result
@@ -872,6 +1132,7 @@ def save_record(data: dict) -> dict:
                 category=data.get("category"),
                 memo=data.get("memo"),
                 source=data.get("source"),
+                cache_key=data.get("cache_key"),
             )
         if action == "update":
             return update_schedule(
@@ -883,6 +1144,7 @@ def save_record(data: dict) -> dict:
                 memo_mode=data.get("memo_mode", "replace"),
                 date_value=data.get("date"),
                 source=data.get("source"),
+                cache_key=data.get("cache_key"),
             )
         return save_fail("action 값이 올바르지 않습니다 (create 또는 update)")
 
@@ -905,7 +1167,27 @@ def save_record(data: dict) -> dict:
             create_missing=data.get("create_missing", False),
         )
 
-    return save_fail("type 값이 올바르지 않습니다 (일정 또는 노트)")
+    if rtype == "보관함":
+        try:
+            token = get_notion_token()
+            db_id = get_schedule_cache_db_id()
+        except ConfigError as e:
+            logger.error("configuration error: %s", e)
+            return save_fail("서버 설정 오류")
+        return save_cache_entry(
+            token,
+            db_id,
+            exam_name=data.get("exam_name"),
+            row=data.get("row"),
+            label=data.get("label"),
+            start=data.get("start"),
+            end=data.get("end"),
+            text=data.get("text"),
+            source=data.get("source"),
+            status=data.get("status"),
+        )
+
+    return save_fail("type 값이 올바르지 않습니다 (일정, 노트 또는 보관함)")
 
 
 def list_record(data: dict) -> dict:
@@ -936,7 +1218,23 @@ def list_record(data: dict) -> dict:
             return list_fail("서버 설정 오류")
         return list_pages(token, root_page_id, data.get("page_path"))
 
-    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지)")
+    if rtype == "보관함":
+        try:
+            db_id = get_schedule_cache_db_id()
+        except ConfigError as e:
+            logger.error("configuration error: %s", e)
+            return list_fail("서버 설정 오류")
+        return list_cache(token, db_id, data.get("exam_name"))
+
+    if rtype == "변경 알림":
+        try:
+            db_id = get_change_log_db_id()
+        except ConfigError as e:
+            logger.error("configuration error: %s", e)
+            return list_fail("서버 설정 오류")
+        return list_change_log(token, db_id, bool(data.get("mark_read", False)))
+
+    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지, 보관함, 변경 알림)")
 
 
 # --- HTTP server --------------------------------------------------------
