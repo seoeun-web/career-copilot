@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Daily schedule-watch: re-checks cached exam schedule pages (via the
 already-running fetch-page tool server), detects date changes against the
-시험 일정 보관함 (schedule cache) database, propagates a confirmed change to
-a linked 일정 row (only when the source is verified_official), and logs
-every change to the 일정 변경 알림 database. A page that can't be read
-leaves everything else untouched and only updates that cache row's
-상태 to "확인 실패".
+local 시험 일정 보관함 (schedule cache) SQLite store, propagates a confirmed
+change to a linked 일정 row in Notion (only when the source is
+verified_official), and logs every change to the 일정 변경 알림 database. A
+page that can't be read leaves everything else untouched and only updates
+that cache row's 상태 to "확인 실패".
+
+The schedule cache itself is read and written only through
+../schedule_cache_store.py's list_cache_entries/upsert_cache_entry — the
+exact same functions fetch-page uses — so there is no separate write path
+into the cache here.
 
 One-shot script — run once per invocation (e.g. by a systemd timer), not
 as a server. Reads the environment directly; run it with the same env as
-notion-records (NOTION_TOKEN, RECORDS_DB_ID, SCHEDULE_CACHE_DB_ID,
-CHANGE_LOG_PAGE_ID — see ../notion-records/.env) plus optionally
-FETCH_PAGE_URL (default http://127.0.0.1:8787/fetch).
+notion-records (NOTION_TOKEN, RECORDS_DB_ID, CHANGE_LOG_PAGE_ID — see
+../notion-records/.env) plus optionally FETCH_PAGE_URL (default
+http://127.0.0.1:8787/fetch).
 """
 
 from __future__ import annotations
@@ -20,11 +25,15 @@ import json
 import logging
 import os
 import re
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import schedule_cache_store as cache_store  # noqa: E402
 
 NOTION_API_BASE = "https://api.notion.com/v1"
 NOTION_VERSION = "2022-06-28"
@@ -36,8 +45,9 @@ LOOSE_DATE_RE = re.compile(r"^(\d{4})[.\-](\d{1,2})[.\-](\d{1,2})$")
 
 def normalize_loose_date(s: str | None) -> str | None:
     """fetch_page's events carry the page's own literal date format (e.g.
-    "2026.11.08"); Notion's date property requires "YYYY-MM-DD". Returns
-    None for anything else (e.g. "11월 7일", no year) rather than guess."""
+    "2026.11.08"); the schedule cache and Notion's date property both want
+    "YYYY-MM-DD". Returns None for anything else (e.g. "11월 7일", no year)
+    rather than guess."""
     if not s:
         return None
     m = LOOSE_DATE_RE.match(s.strip())
@@ -49,14 +59,7 @@ def normalize_loose_date(s: str | None) -> str | None:
     except ValueError:
         return None
 
-CACHE_PROP_EXAM = "시험명"
-CACHE_PROP_ROW = "회차"
-CACHE_PROP_LABEL = "항목"
-CACHE_PROP_DATE = "날짜"
-CACHE_PROP_TEXT = "원문"
-CACHE_PROP_SOURCE = "출처"
-CACHE_PROP_LAST_CHECKED = "마지막 확인일"
-CACHE_PROP_STATUS = "상태"
+
 CACHE_STATUS_OK = "정상"
 CACHE_STATUS_CHANGED = "변경됨"
 CACHE_STATUS_FAILED = "확인 실패"
@@ -150,26 +153,6 @@ def fetch_page(url: str) -> dict:
 # --- schedule cache / records / change log -----------------------------
 
 
-def load_cache_rows(token: str, db_id: str) -> list[dict]:
-    pages = paginate(token, "POST", f"/databases/{db_id}/query", {})
-    rows = []
-    for page in pages:
-        props = page.get("properties", {})
-        date_prop = props.get(CACHE_PROP_DATE, {}).get("date") or {}
-        rows.append(
-            {
-                "page_id": page["id"],
-                "exam_name": "".join(t.get("plain_text", "") for t in props.get(CACHE_PROP_EXAM, {}).get("title", [])),
-                "row": plain_rich_text(props, CACHE_PROP_ROW),
-                "label": plain_rich_text(props, CACHE_PROP_LABEL),
-                "start": date_prop.get("start"),
-                "end": date_prop.get("end"),
-                "source": props.get(CACHE_PROP_SOURCE, {}).get("url"),
-            }
-        )
-    return rows
-
-
 def load_schedule_sources(token: str, db_id: str) -> list[str]:
     pages = paginate(token, "POST", f"/databases/{db_id}/query", {})
     sources = []
@@ -185,21 +168,6 @@ def find_schedule_row_by_cache_key(token: str, db_id: str, cache_key: str) -> di
     result = notion_request(token, "POST", f"/databases/{db_id}/query", payload)
     results = result.get("results", [])
     return results[0] if results else None
-
-
-def update_cache_row(
-    token: str, db_id: str, page_id: str, status: str, today: str,
-    start: str | None = None, end: str | None = None, text: str | None = None,
-) -> None:
-    props = {
-        CACHE_PROP_STATUS: {"select": {"name": status}},
-        CACHE_PROP_LAST_CHECKED: {"date": {"start": today}},
-    }
-    if start is not None:
-        props[CACHE_PROP_DATE] = {"date": {"start": start, **({"end": end} if end else {})}}
-    if text is not None:
-        props[CACHE_PROP_TEXT] = {"rich_text": rich_text_of(text)}
-    notion_request(token, "PATCH", f"/pages/{page_id}", {"properties": props})
 
 
 def update_schedule_date(token: str, page_id: str, start: str, end: str | None, note: str) -> None:
@@ -240,13 +208,12 @@ def date_text(start: str | None, end: str | None) -> str:
 
 def main() -> None:
     token = get_env("NOTION_TOKEN")
-    cache_db_id = get_env("SCHEDULE_CACHE_DB_ID")
     records_db_id = get_env("RECORDS_DB_ID")
     changelog_db_id = get_env("CHANGE_LOG_PAGE_ID")
 
     today = datetime.now(KST).date().isoformat()
 
-    cache_rows = load_cache_rows(token, cache_db_id)
+    cache_rows = cache_store.list_cache_entries()
     logger.info("loaded %d schedule-cache rows", len(cache_rows))
 
     # Group cache rows by source so a page shared by many rows (the usual
@@ -275,17 +242,29 @@ def main() -> None:
         if not result.get("success") or result.get("상태") != "읽음":
             for row in rows:
                 try:
-                    update_cache_row(token, cache_db_id, row["page_id"], CACHE_STATUS_FAILED, today)
-                except (urllib.error.HTTPError, urllib.error.URLError):
+                    cache_store.upsert_cache_entry(
+                        exam_name=row["exam_name"], row=row["row"], label=row["label"],
+                        start=row["start"], end=row["end"], text=row["text"], source=row["source"],
+                        status=CACHE_STATUS_FAILED,
+                    )
+                except Exception:
                     logger.warning("failed to mark a cache row as 확인 실패")
                 failed += 1
             continue
 
         verified = bool(result.get("verified_official"))
+        # A single cell can hold more than one date span (e.g. "정기접수: ...
+        # 특별추가: ..."), producing multiple events with the same
+        # (row, label) — the cache's auto-save (fetch-page's
+        # save_verified_table_events_to_cache) upserts in document order,
+        # so the *last* span for a key is what ends up stored. Mirror that
+        # here (plain overwrite, not setdefault) so comparing against the
+        # cache doesn't manufacture a spurious "change" out of picking a
+        # different span than the one actually cached.
         by_key: dict[tuple[str, str], dict] = {}
         for ev in result.get("events", []):
             if "row" in ev:
-                by_key.setdefault((ev["row"], ev.get("label", "")), ev)
+                by_key[(ev["row"], ev.get("label", ""))] = ev
 
         for cache_row in rows:
             checked += 1
@@ -304,8 +283,12 @@ def main() -> None:
                 continue
             if new_start == cache_row["start"] and new_end == cache_row["end"]:
                 try:
-                    update_cache_row(token, cache_db_id, cache_row["page_id"], CACHE_STATUS_OK, today)
-                except (urllib.error.HTTPError, urllib.error.URLError):
+                    cache_store.upsert_cache_entry(
+                        exam_name=cache_row["exam_name"], row=cache_row["row"], label=cache_row["label"],
+                        start=cache_row["start"], end=cache_row["end"], text=cache_row["text"],
+                        source=cache_row["source"], status=CACHE_STATUS_OK,
+                    )
+                except Exception:
                     logger.warning("failed to refresh a cache row's last-checked date")
                 continue
 
@@ -318,11 +301,12 @@ def main() -> None:
             )
 
             try:
-                update_cache_row(
-                    token, cache_db_id, cache_row["page_id"], CACHE_STATUS_CHANGED, today,
-                    start=new_start, end=new_end, text=ev.get("text"),
+                cache_store.upsert_cache_entry(
+                    exam_name=cache_row["exam_name"], row=cache_row["row"], label=cache_row["label"],
+                    start=new_start, end=new_end, text=ev.get("text"), source=cache_row["source"],
+                    status=CACHE_STATUS_CHANGED,
                 )
-            except (urllib.error.HTTPError, urllib.error.URLError):
+            except Exception:
                 logger.warning("failed to update a changed cache row")
 
             if verified and new_start:

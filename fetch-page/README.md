@@ -106,6 +106,21 @@ paraphrased. **Omitted (`[]`) whenever any event came from a table** —
 that table is usually the point of the page, and skipping links keeps
 the response smaller.
 
+## Schedule-cache auto-save (보관함)
+
+When `source_type` is `"official"` (default) **and** the fetched page
+resolves as `verified_official`, every table event with a non-empty
+`label` is automatically upserted (by 시험명+회차+항목, 시험명 derived from
+the page's own `derive_base_domain(hostname)`) into the local SQLite
+시험 일정 보관함 store at `../data/schedule_cache.db`, via the shared
+`../schedule_cache_store.py` module (`upsert_cache_entry`) —
+[notion-records](../notion-records/)' `list_record type="보관함"` reads
+from that same store. `source_type: "user"/"search"` never writes to it,
+even if the page happens to verify as official. A cache-write failure is
+logged but never affects the `/fetch` response. This is the *only*
+automatic writer to the cache — see that module's docstring for the
+other one (schedule-watch).
+
 ## Response shape
 
 - Failures caught before any request is attempted (bad input, disallowed

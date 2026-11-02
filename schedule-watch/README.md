@@ -4,13 +4,24 @@ One-shot script (not a server) that re-checks cached exam schedule pages
 daily, detects date changes, and keeps a 일정 (schedule) row's date in
 sync — only when the source re-verifies as official.
 
+The 시험 일정 보관함 (schedule cache) itself lives in a local SQLite
+database (`../data/schedule_cache.db`, shared with fetch-page and
+notion-records via `../schedule_cache_store.py`) — this script reads it
+with `list_cache_entries()` and writes to it only with
+`upsert_cache_entry()`, the exact same function fetch-page uses to
+auto-save. There is no other write path into the cache. Every write goes
+through a WAL-mode connection with a busy timeout so it's safe to run
+concurrently with the tool servers, and every update snapshots the row's
+prior values into a history table first (see that module's docstring) —
+nothing here or in the shared store serves the `.db` file over HTTP.
+
 ## What it does
 
-1. Loads every row in the 시험 일정 보관함 (schedule cache) database and
-   groups them by 출처 (source URL) — also folds in every distinct
-   출처링크 already used in the main 일정 database, so nothing obviously
-   relevant is skipped, even though only cache rows (which carry
-   회차/항목) can actually be compared against freshly fetched events.
+1. Loads every row from the local schedule-cache SQLite store and groups
+   them by 출처 (source URL) — also folds in every distinct 출처링크
+   already used in the main 일정 database, so nothing obviously relevant
+   is skipped, even though only cache rows (which carry 회차/항목) can
+   actually be compared against freshly fetched events.
 2. For each distinct source URL, calls the already-running fetch-page
    tool (`FETCH_PAGE_URL`, default `http://127.0.0.1:8787/fetch`) once.
    - **Page unreadable** (fetch fails, or 상태 isn't "읽음"): every cache
@@ -31,10 +42,10 @@ sync — only when the source re-verifies as official.
        guessed at).
 
 fetch_page's literal date strings (e.g. `"2026.11.08"`) are normalized to
-`YYYY-MM-DD` before being written to a Notion date property; the 원문
-field still keeps the literal text unmodified. A date that can't be
-parsed as a real calendar date (e.g. `"11월 7일"`, no year) is skipped
-for that run rather than guessed.
+`YYYY-MM-DD` before being written to the schedule cache or a Notion date
+property; the 원문 field still keeps the literal text unmodified. A date
+that can't be parsed as a real calendar date (e.g. `"11월 7일"`, no year)
+is skipped for that run rather than guessed.
 
 ## Run
 
@@ -46,9 +57,10 @@ set -a; source ../notion-records/.env; set +a
 python3 watch.py
 ```
 
-Required: `NOTION_TOKEN`, `RECORDS_DB_ID`, `SCHEDULE_CACHE_DB_ID`,
-`CHANGE_LOG_PAGE_ID` (actually a database ID — see the main repo's tool
-notes). Optional: `FETCH_PAGE_URL`.
+Required: `NOTION_TOKEN`, `RECORDS_DB_ID`, `CHANGE_LOG_PAGE_ID` (actually
+a database ID — see the main repo's tool notes). Optional:
+`FETCH_PAGE_URL`, `SCHEDULE_CACHE_DB_PATH` (overrides where the SQLite
+file lives — see `../schedule_cache_store.py`).
 
 ## Autostart (systemd --user timer)
 

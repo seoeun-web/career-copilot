@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import socket
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +26,13 @@ from datetime import date, datetime
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
+
+# ../schedule_cache_store.py — the one shared module that writes the
+# schedule cache (see its docstring). fetch-page is its only automatic
+# writer; notion-records only reads it, schedule-watch writes through the
+# same upsert_cache_entry function.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import schedule_cache_store as cache_store  # noqa: E402
 
 # Domains this tool is allowed to fetch from. Empty by default — add real
 # hostnames here, or extend at runtime via the ALLOWED_DOMAINS env var
@@ -323,6 +331,44 @@ def parse_date_loose(s: str) -> date | None:
         return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     except ValueError:
         return None
+
+
+def _cache_date(s: str | None) -> str | None:
+    """Normalize a table event's literal date string ("2026.10.31" /
+    "2026-10-31") to ISO YYYY-MM-DD for the schedule cache only — never
+    touches the literal strings returned in the API's `events` field."""
+    d = parse_date_loose(s)
+    return d.isoformat() if d else None
+
+
+def save_verified_table_events_to_cache(table_events: list[dict], current_url: str, source_type: str | None) -> None:
+    """The schedule cache's only automatic writer. Saves a table event
+    as-is (회차+항목 upsert) only when this fetch is for an
+    official/default source_type AND the current page is verified_official
+    — source_type="user"/"search" is never trusted here even if the page
+    happens to resolve as verified_official. A cache-write failure must
+    never break the actual /fetch response, hence the broad except."""
+    if source_type not in (None, "official"):
+        return
+    hostname = urllib.parse.urlsplit(current_url).hostname or ""
+    if not is_verified_official(hostname):
+        return
+    exam_name = derive_base_domain(hostname)
+    for ev in table_events:
+        if not ev.get("label"):
+            continue
+        try:
+            cache_store.upsert_cache_entry(
+                exam_name=exam_name,
+                row=ev.get("row", ""),
+                label=ev["label"],
+                start=_cache_date(ev.get("start")),
+                end=_cache_date(ev.get("end")),
+                text=ev.get("text"),
+                source=current_url,
+            )
+        except Exception:
+            logger.exception("보관함 저장 실패 (exam_name=%s)", exam_name)
 
 
 def prioritize_events(events: list[dict], today: date, limit: int) -> tuple[list[dict], int]:
@@ -639,6 +685,7 @@ def fetch_page(url, source_type: str | None = None) -> dict:
             )
 
         table_events = extract_table_events(tables)
+        save_verified_table_events_to_cache(table_events, current_url, source_type)
         all_events = table_events + extract_events(text)
         today = datetime.now(KST).date()
         capped_events, total_events = prioritize_events(all_events, today, MAX_EVENTS)

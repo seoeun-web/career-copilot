@@ -15,6 +15,13 @@ Plus one one-shot script (not an HTTP server, run on a timer):
 
 Each tool reads its own `.env` (gitignored) for secrets/config.
 
+`schedule_cache_store.py` is a shared local SQLite module (시험 일정 보관함
+cache, `data/schedule_cache.db` — gitignored, 700/600 permissions, WAL +
+busy_timeout) used by `fetch-page` (its only automatic writer),
+`notion-records` (read-only, `list_record type="보관함"`), and
+`schedule-watch` (writes through the same function fetch-page uses). The
+model has no save path into this store at all.
+
 ## Running them together
 
 `start-tool-servers.sh` starts all three servers, each sourcing its own

@@ -10,8 +10,8 @@ custom tool (OpenAPI schema).
 export NOTION_TOKEN=secret_xxx            # required, never logged
 export RECORDS_DB_ID=<database_id>        # required for type="일정", never logged
 export NOTES_ROOT_PAGE_ID=<page_id>       # required for type="노트"/"페이지", never logged
-export SCHEDULE_CACHE_DB_ID=<database_id> # required for type="보관함", never logged
 export CHANGE_LOG_PAGE_ID=<database_id>   # required for type="변경 알림" (a database ID despite the name), never logged
+export SCHEDULE_CACHE_DB_PATH=<path>      # optional, overrides the local SQLite file for type="보관함" (see ../schedule_cache_store.py)
 export PORT=8000                           # optional, defaults to 8000
 python3 server.py --serve
 ```
@@ -59,23 +59,25 @@ names (confirmed against the live database schema before implementing):
   `"{시험명}::{회차}::{항목}"`, that links this row to a 보관함 entry — see
   [schedule-watch](../schedule-watch/) — stored in the 보관함 키 property.
 
-## 보관함 (schedule cache)
+## 보관함 (schedule cache) — read-only here
 
-Rows in the `SCHEDULE_CACHE_DB_ID` database, one per (시험명, 회차, 항목):
-시험명 (title), 회차/항목/원문 (rich_text), 날짜 (date), 출처 (url),
-마지막 확인일 (date), 상태 (select: 정상/변경됨/확인 실패). Designed to hold
-whatever [fetch-page](../fetch-page/)'s table-aware date extraction
-returns (`row`, `label`, `start`, `end`, `text`, `source`).
+Rows in a local SQLite database (`../data/schedule_cache.db`), one per
+(시험명, 회차, 항목), read through the shared
+[`../schedule_cache_store.py`](../schedule_cache_store.py) module: this
+tool only calls `list_cache_entries()` — there is **no save path for 보관함
+exposed to the model**. `save_record` has no `type="보관함"`.
 
-- `save_record` **upserts** by 시험명+회차+항목 (`exam_name`, `row`,
-  `label`): updates the existing entry if one matches, else creates it.
-  `start`/`end` accept fetch-page's literal format (`"2026.10.31"` as well
-  as `"2026-10-31"`) and are normalized for the Notion date property; an
-  unparseable value (e.g. `"11월 7일"`, no year) just leaves 날짜 unset
-  rather than failing the save. `status` defaults to `"정상"`. Response:
-  `{"success": true, "action": "created"|"updated", "page_url": ...}`.
+The store is written only by [fetch-page](../fetch-page/) (auto-save on a
+verified-official page, see its README) and
+[schedule-watch](../schedule-watch/) (daily change detection), both
+through the same `upsert_cache_entry` function, with every update
+snapshotted into a history table first (see the module's docstring) so a
+bad write can be reverted by hand.
+
 - `list_record` requires `exam_name` and returns every 보관함 row for that
-  exam, each including `last_checked`.
+  exam: `exam_name`, `row`, `label`, `date: {start, end?}`, `text`,
+  `source`, `last_checked`, `status` — no `page_url` (these rows are not
+  Notion pages).
 
 ## 변경 알림 (change notifications)
 

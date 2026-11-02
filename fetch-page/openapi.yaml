@@ -5,8 +5,14 @@ info:
     Fetches a single HTTPS page from an allowlisted domain and extracts any
     date/period mentions from its visible text. Never attempts to log in,
     never follows a redirect outside the allowlist, never evaluates
-    JavaScript.
-  version: 1.0.0
+    JavaScript. Side effect: when source_type is "official" (default) and
+    the fetched page is verified_official, every table event that has a
+    non-empty label is automatically upserted (by 회차+항목) into the local
+    시험 일정 보관함 (schedule cache) store — this is the only way that store
+    is written to from a fetch; source_type "user"/"search" never writes to
+    it, even if that page happens to verify as official. This has no effect
+    on the request/response shape below.
+  version: 1.1.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
