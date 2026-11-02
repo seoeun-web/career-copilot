@@ -1,0 +1,162 @@
+openapi: 3.1.0
+info:
+  title: Notion Records Tool
+  description: >-
+    Saves and lists two kinds of Notion records: "일정" (schedule rows in a
+    database) and "노트" (notes nested under a root page, located by path).
+    The model never supplies a Notion page/database ID directly for creation;
+    record_id values returned by list_record may be passed back for updates.
+  version: 2.0.0
+servers:
+  - url: http://localhost:8000
+    description: Replace with the actual host where server.py --serve is running.
+paths:
+  /save_record:
+    post:
+      operationId: save_record
+      summary: Save or update a 일정 (schedule) row, or save a 노트 (note) page
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  enum: ["일정", "노트"]
+                action:
+                  type: string
+                  enum: ["create", "update"]
+                  description: 일정 only. Defaults to "create".
+                title:
+                  type: string
+                  description: 일정 제목, or 노트 title (required when mode="new").
+                date:
+                  description: >-
+                    일정 날짜. Either a "YYYY-MM-DD" string, or an object
+                    {start, end} for a date range (both "YYYY-MM-DD").
+                  oneOf:
+                    - type: string
+                    - type: object
+                      properties:
+                        start: { type: string }
+                        end: { type: string }
+                category:
+                  type: string
+                  description: 일정 구분. Must be one of the database's current select options.
+                memo:
+                  type: string
+                  description: 일정 메모.
+                memo_mode:
+                  type: string
+                  enum: ["replace", "append"]
+                  description: action="update"에서 memo 적용 방식. Defaults to "replace".
+                source:
+                  type: string
+                  description: >-
+                    일정 출처링크(URL). date를 수정하는 action="update" 요청에서는
+                    반드시 "사용자 직접 입력(공식 확인 안 됨)" 값으로 함께 보내야 합니다.
+                record_id:
+                  type: string
+                  description: action="update" 필수. list_record로 받은 Notion 페이지 ID.
+                page_path:
+                  type: array
+                  items: { type: string }
+                  description: 노트. 루트부터 하위로 탐색할 페이지 제목 배열.
+                page_url:
+                  type: string
+                  description: 노트. page_path 대신 직접 지정하는 대상 페이지 링크.
+                mode:
+                  type: string
+                  enum: ["new", "append"]
+                  description: 노트. "new"(하위 페이지 생성, 기본) 또는 "append"(페이지 끝에 추가).
+                create_missing:
+                  type: boolean
+                  description: 노트. true면 page_path 중 없는 단계를 생성하며 진행.
+                content:
+                  type: string
+                  maxLength: 3000
+                  description: 노트 본문(마크다운). 최대 3000자.
+                original:
+                  type: string
+                  maxLength: 3000
+                  description: 노트 원문. 수정 없이 "원문" 토글에 저장됨. 최대 3000자.
+      responses:
+        "200":
+          description: >-
+            Result of the save attempt: success, a handled failure
+            ("저장 실패: <이유>"), or a 노트 path disambiguation (need_choice
+            with candidates, or missing with level).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  page_url: { type: string }
+                  record_id: { type: string }
+                  before: { type: object }
+                  after: { type: object }
+                  need_choice: { type: boolean }
+                  missing: { type: boolean }
+                  level: { type: integer }
+                  name: { type: string }
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title: { type: string }
+                        page_url: { type: string }
+                  message: { type: string }
+        "400":
+          description: Malformed request body.
+  /list_record:
+    post:
+      operationId: list_record
+      summary: List 일정 rows, bot-created 노트 pages, or child pages under a path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  enum: ["일정", "노트", "페이지"]
+                page_path:
+                  type: array
+                  items: { type: string }
+                  description: 페이지 타입에서 사용. 생략하면 루트 바로 아래를 조회.
+      responses:
+        "200":
+          description: >-
+            Result of the query: success with rows, an empty-result message
+            ("저장된 기록 없음" / "하위 페이지 없음"), a path disambiguation
+            (need_choice), or a handled failure ("조회 실패: <이유>").
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  기준일: { type: string, description: 일정 전용, KST 기준일 }
+                  총건수: { type: integer }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                  need_choice: { type: boolean }
+                  level: { type: integer }
+                  name: { type: string }
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                  message: { type: string }
+        "400":
+          description: Malformed request body.
