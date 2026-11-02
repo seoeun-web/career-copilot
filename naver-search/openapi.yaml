@@ -2,8 +2,8 @@ openapi: 3.1.0
 info:
   title: Naver Search Tool
   description: >-
-    Wraps the NAVER API HUB (Naver Cloud Platform) search API. Only
-    kind="web" (web-document / webkr search) is implemented so far.
+    Wraps the NAVER API HUB (Naver Cloud Platform) search API: web
+    documents (webkr), blog, and news.
   version: 1.0.0
 servers:
   - url: http://localhost:8789
@@ -26,8 +26,8 @@ paths:
                   description: Search query text.
                 kind:
                   type: string
-                  enum: ["web"]
-                  description: Search type. Only "web" (webkr) is supported currently. Defaults to "web".
+                  enum: ["web", "blog", "news"]
+                  description: Search type. Defaults to "web".
                 display:
                   type: integer
                   minimum: 1
@@ -52,11 +52,19 @@ paths:
                     type: array
                     items:
                       type: object
+                      description: >-
+                        Always has 제목/링크/요약/도메인. kind="blog" adds
+                        작성일 (postdate). kind="news" adds 발행일 (pubDate)
+                        and 언론사링크 (originallink, the publisher's own URL
+                        — 링크 may be a Naver-hosted copy).
                       properties:
                         제목: { type: string }
                         링크: { type: string }
                         요약: { type: string }
                         도메인: { type: string }
+                        작성일: { type: string, description: "blog only, YYYYMMDD" }
+                        발행일: { type: string, description: "news only, RFC 822-ish" }
+                        언론사링크: { type: string, description: "news only" }
                   message: { type: string }
         "400":
           description: Malformed request body.

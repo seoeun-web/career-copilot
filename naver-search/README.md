@@ -26,23 +26,27 @@ Search > your Application). That Application must have the **검색**
 Despite the env var names, the actual HTTP request sent is:
 
 ```
-GET https://naverapihub.apigw.ntruss.com/search/v1/webkr?query=...&display=...&format=json
+GET https://naverapihub.apigw.ntruss.com/search/v1/{webkr|blog|news}?query=...&display=...&format=json
 X-NCP-APIGW-API-KEY-ID: $NAVER_CLIENT_ID
 X-NCP-APIGW-API-KEY: $NAVER_CLIENT_SECRET
 ```
 
 ## kind
 
-Only `kind: "web"` is implemented, calling the `webkr` (web-document)
-endpoint. `KIND_ENDPOINTS` in `server.py` maps kind names to NAVER API HUB
-endpoints — add an entry there to support another kind (e.g. `news`,
-`blog`) later.
+`kind: "web"` (default), `"blog"`, or `"news"`, mapping via
+`KIND_ENDPOINTS` in `server.py` to the NAVER API HUB endpoints `webkr`,
+`blog`, and `news` respectively — add an entry there for another kind
+later.
 
 ## Response shape
 
-Each result: `{"제목": ..., "링크": ..., "요약": ..., "도메인": ...}`.
+Every result has `{"제목": ..., "링크": ..., "요약": ..., "도메인": ...}`.
 `제목`/`요약` have Naver's `<b>` highlight tags stripped and HTML entities
 unescaped. `도메인` is the hostname parsed out of `링크`.
+
+- `kind: "blog"` adds `작성일` (the API's `postdate`, `YYYYMMDD`).
+- `kind: "news"` adds `발행일` (`pubDate`) and `언론사링크` (`originallink`
+  — the publisher's own URL; `링크` can be a Naver-hosted copy instead).
 
 Failures (bad input, unsupported `kind`, missing credentials, Naver API
 error) return `{"success": false, "message": "검색 실패: <reason>"}`.

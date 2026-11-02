@@ -24,7 +24,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NAVER_API_BASE = "https://naverapihub.apigw.ntruss.com/search/v1"
-KIND_ENDPOINTS = {"web": "webkr"}
+KIND_ENDPOINTS = {"web": "webkr", "blog": "blog", "news": "news"}
 DEFAULT_DISPLAY = 10
 MAX_DISPLAY = 100
 REQUEST_TIMEOUT = 10
@@ -53,6 +53,22 @@ def clean_text(s: str) -> str:
 
 def _fail(reason: str) -> dict:
     return {"success": False, "message": f"검색 실패: {reason}"}
+
+
+def build_result_item(kind: str, item: dict) -> dict:
+    link = item.get("link", "")
+    result = {
+        "제목": clean_text(item.get("title", "")),
+        "링크": link,
+        "요약": clean_text(item.get("description", "")),
+        "도메인": urllib.parse.urlsplit(link).hostname or "",
+    }
+    if kind == "blog":
+        result["작성일"] = item.get("postdate", "")
+    elif kind == "news":
+        result["발행일"] = item.get("pubDate", "")
+        result["언론사링크"] = item.get("originallink", "")
+    return result
 
 
 def naver_search(query, kind="web", display=DEFAULT_DISPLAY) -> dict:
@@ -94,17 +110,7 @@ def naver_search(query, kind="web", display=DEFAULT_DISPLAY) -> dict:
     except urllib.error.URLError as e:
         return _fail(f"연결 실패: {e.reason}")
 
-    results = []
-    for item in data.get("items", []):
-        link = item.get("link", "")
-        results.append(
-            {
-                "제목": clean_text(item.get("title", "")),
-                "링크": link,
-                "요약": clean_text(item.get("description", "")),
-                "도메인": urllib.parse.urlsplit(link).hostname or "",
-            }
-        )
+    results = [build_result_item(kind, item) for item in data.get("items", [])]
 
     logger.info("naver search completed (kind=%s, results=%d)", kind, len(results))
     return {"success": True, "query": query, "kind": kind, "총건수": len(results), "results": results}
