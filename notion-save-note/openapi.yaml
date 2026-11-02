@@ -1,0 +1,72 @@
+openapi: 3.1.0
+info:
+  title: Notion Save Note Tool
+  description: >-
+    Saves a note as a Notion sub-page under one of a fixed set of category
+    pages beneath a single configured root page. The category sub-page is
+    created on first use and reused afterwards; the model never supplies a
+    Notion page ID directly.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8000
+    description: Replace with the actual host where save_note.py --serve is running.
+paths:
+  /save_note:
+    post:
+      operationId: saveNote
+      summary: Save a note under a category's Notion page
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - category
+                - title
+                - content
+              properties:
+                category:
+                  type: string
+                  enum: ["자격증 공부", "프로젝트", "어학", "취업 정보", "기타"]
+                  description: One of the fixed category names (not a Notion page ID).
+                title:
+                  type: string
+                  description: Title of the new Notion sub-page.
+                content:
+                  type: string
+                  maxLength: 3000
+                  description: Note body, inserted verbatim with no modification. Maximum 3000 characters.
+                date:
+                  type: string
+                  description: Optional date label recorded alongside the note.
+      responses:
+        "200":
+          description: Result of the save attempt (success or a handled failure such as unknown category, no access, or content too long).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  category:
+                    type: string
+                    description: Present on success.
+                  page_url:
+                    type: string
+                    description: Present on success.
+                  message:
+                    type: string
+                    description: 'Present on failure, formatted as "저장 실패: <reason>".'
+        "400":
+          description: Malformed request body.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
