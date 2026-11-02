@@ -385,27 +385,53 @@ def build_note_blocks(content: str, original: str | None) -> list[dict]:
 # --- date helpers --------------------------------------------------------
 
 
+def strip_wrapping(s: str, quotes: bool = False, angle_brackets: bool = False) -> str:
+    """Trims surrounding whitespace, then (optionally) one matching pair of
+    quote characters or angle brackets some agents wrap values in."""
+    s = s.strip()
+    if quotes and len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        s = s[1:-1].strip()
+    if angle_brackets and len(s) >= 2 and s[0] == "<" and s[-1] == ">":
+        s = s[1:-1].strip()
+    return s
+
+
 def validate_date_str(s) -> bool:
     return isinstance(s, str) and bool(DATE_RE.match(s))
 
 
 def normalize_date_input(date_value) -> tuple[str, str | None]:
-    if isinstance(date_value, str):
-        if not validate_date_str(date_value):
-            raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)")
-        return date_value, None
-    if isinstance(date_value, dict):
-        start = date_value.get("start")
-        end = date_value.get("end")
-        if not validate_date_str(start):
-            raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)")
-        if end is not None:
-            if not validate_date_str(end):
-                raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)")
+    if not isinstance(date_value, str):
+        logger.info("date validation failed: type=%s repr=%r", type(date_value).__name__, date_value)
+        raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD 또는 YYYY-MM-DD~YYYY-MM-DD)")
+
+    def split_clean(s: str) -> tuple[str, str]:
+        a, b = s.split("~", 1)
+        return strip_wrapping(a, quotes=True), strip_wrapping(b, quotes=True)
+
+    # Two range-splitting attempts, since wrapping quotes could be around
+    # each date individually ('"2027-02-21"~"2027-02-25"') or around the
+    # whole range ('"2027-02-21~2027-02-25"') — splitting the raw value
+    # first handles the former; splitting the once-unwrapped value handles
+    # the latter.
+    whole_cleaned = strip_wrapping(date_value, quotes=True)
+    candidates = []
+    if "~" in date_value:
+        candidates.append(split_clean(date_value))
+    if "~" in whole_cleaned:
+        candidates.append(split_clean(whole_cleaned))
+
+    for start, end in candidates:
+        if validate_date_str(start) and validate_date_str(end):
             if end < start:
                 raise ValueError("종료 날짜가 시작 날짜보다 빠릅니다")
-        return start, end
-    raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)")
+            return start, end
+
+    if "~" not in whole_cleaned and validate_date_str(whole_cleaned):
+        return whole_cleaned, None
+
+    logger.info("date validation failed: type=str repr=%r cleaned=%r", date_value, whole_cleaned)
+    raise ValueError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD 또는 YYYY-MM-DD~YYYY-MM-DD)")
 
 
 # --- schedule (일정) ---------------------------------------------------------
@@ -448,6 +474,8 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
         return save_fail("memo 값이 올바르지 않습니다")
     if source is not None and not isinstance(source, str):
         return save_fail("source 값이 올바르지 않습니다")
+    if source is not None:
+        source = strip_wrapping(source, angle_brackets=True)
 
     try:
         schema = fetch_schedule_schema(token, db_id)
@@ -497,6 +525,8 @@ def update_schedule(token: str, db_id: str, record_id, title, memo, memo_mode, d
 
     start = end = None
     if has_date:
+        if isinstance(source, str):
+            source = source.strip()
         if source != DATE_CHANGE_REQUIRED_SOURCE:
             return save_fail("날짜 수정 시 출처 변경 필요")
         try:

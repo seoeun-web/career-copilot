@@ -34,15 +34,12 @@ paths:
                   type: string
                   description: 일정 제목, or 노트 title (required when mode="new").
                 date:
+                  type: string
                   description: >-
-                    일정 날짜. Either a "YYYY-MM-DD" string, or an object
-                    {start, end} for a date range (both "YYYY-MM-DD").
-                  oneOf:
-                    - type: string
-                    - type: object
-                      properties:
-                        start: { type: string }
-                        end: { type: string }
+                    일정 날짜. "YYYY-MM-DD" (단일 날짜) 또는
+                    "YYYY-MM-DD~YYYY-MM-DD" (기간, Notion 날짜 속성에
+                    시작·종료로 저장됨). 앞뒤 공백과 따옴표는 자동으로
+                    제거됩니다.
                 category:
                   type: string
                   description: 일정 구분. Must be one of the database's current select options.
@@ -56,8 +53,10 @@ paths:
                 source:
                   type: string
                   description: >-
-                    일정 출처링크(URL). date를 수정하는 action="update" 요청에서는
-                    반드시 "사용자 직접 입력(공식 확인 안 됨)" 값으로 함께 보내야 합니다.
+                    일정 출처링크. 앞뒤 공백과 꺾쇠(< >)는 자동으로 제거됩니다;
+                    http(s) URL이 아니어도 텍스트 그대로 저장됩니다. date를
+                    수정하는 action="update" 요청에서는 반드시 "사용자 직접
+                    입력(공식 확인 안 됨)" 값으로 함께 보내야 합니다.
                 record_id:
                   type: string
                   description: action="update" 필수. list_record로 받은 Notion 페이지 ID.

@@ -28,9 +28,15 @@ names (confirmed against the live database schema before implementing):
 | source   | 출처링크         | url       |
 
 - `action: "create"` (default): `title`, `date`, `category` required.
-  `date` is either `"YYYY-MM-DD"` or `{start, end}`. `category` must be
-  one of the database's current select options, checked live on every
-  call — otherwise `"저장 실패: 허용되지 않는 구분 (가능한 값: ...)"`.
+  `date` is a string: `"YYYY-MM-DD"` or `"YYYY-MM-DD~YYYY-MM-DD"` (a
+  period, stored as the Notion date property's start/end). Surrounding
+  whitespace and a wrapping pair of quotes are stripped — on either the
+  whole value or each side of `~` independently, so both
+  `'"2027-02-21"~"2027-02-25"'` and `'"2027-02-21~2027-02-25"'` work.
+  `source` has surrounding whitespace and a wrapping `< >` pair stripped;
+  it doesn't have to be an http(s) URL — non-URL text is still stored as
+  given. `category` must be one of the database's current select options,
+  checked live on every call — otherwise `"저장 실패: 허용되지 않는 구분 (가능한 값: ...)"`.
 - `action: "update"`: `record_id` (from `list_record`) plus any subset of
   `title` / `memo` / `date`. Only the given fields are touched.
   - `memo_mode`: `"replace"` (default) or `"append"` (adds a newline then
