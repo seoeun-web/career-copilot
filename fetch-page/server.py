@@ -360,11 +360,13 @@ def _fail(reason: str) -> dict:
 def fetch_page(url, source_type: str | None = None) -> dict:
     if not isinstance(url, str) or not url.strip():
         return _fail("url 값이 올바르지 않습니다")
-    if source_type is not None and source_type not in ("user", "search"):
-        return _fail("source_type 값이 올바르지 않습니다 (user 또는 search)")
+    if source_type is not None and source_type not in ("official", "user", "search"):
+        return _fail("source_type 값이 올바르지 않습니다 (official, user 또는 search)")
 
     current_url = normalize_url(url)
 
+    # source_type="official" (the default, same as omitting source_type
+    # entirely) enforces the configured domain allowlist as usual.
     # source_type="user"/"search": skip the configured domain allowlist (the
     # link came from the user or a search result, not our curated list), but
     # still require https, block private IPs, detect logins, and restrict

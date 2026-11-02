@@ -50,7 +50,10 @@ covered by `example.com`).
   use (a `location.href` buried in a conditional on an otherwise
   content-rich page is left alone, since it may never actually run).
 
-## source_type: fetching a link that isn't on the allowlist
+## source_type
+
+`source_type: "official"` is the default (same as omitting the field):
+enforces the configured allowlist as usual.
 
 Pass `source_type: "user"` or `source_type: "search"` (identical behavior
 — "search" is for a link picked from search results) to skip the

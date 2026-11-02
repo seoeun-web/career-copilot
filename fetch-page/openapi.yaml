@@ -27,18 +27,20 @@ paths:
                   type: string
                   description: >-
                     Must be https. On the configured domain allowlist unless
-                    source_type is given.
+                    source_type is "user" or "search".
                 source_type:
                   type: string
-                  enum: ["user", "search"]
+                  enum: ["official", "user", "search"]
+                  default: "official"
                   description: >-
-                    Optional. When set, the configured domain allowlist is
-                    skipped for this one call — https-only, private-IP
-                    blocking, login detection, and same-site-only navigation
-                    (redirects/soft-redirects/links all stay within the
-                    requested URL's own site) still apply. "user" and
-                    "search" behave identically; use "search" for a link
-                    picked from search results.
+                    "official" (default, same as omitting this field)
+                    enforces the configured domain allowlist as usual.
+                    "user"/"search" skip the allowlist for this one call —
+                    https-only, private-IP blocking, login detection, and
+                    same-site-only navigation (redirects/soft-redirects/links
+                    all stay within the requested URL's own site) still
+                    apply. "user" and "search" behave identically; use
+                    "search" for a link picked from search results.
       responses:
         "200":
           description: >-
