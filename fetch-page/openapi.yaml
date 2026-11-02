@@ -25,7 +25,20 @@ paths:
               properties:
                 url:
                   type: string
-                  description: Must be https and on the configured domain allowlist.
+                  description: >-
+                    Must be https. On the configured domain allowlist unless
+                    source_type is given.
+                source_type:
+                  type: string
+                  enum: ["user", "search"]
+                  description: >-
+                    Optional. When set, the configured domain allowlist is
+                    skipped for this one call — https-only, private-IP
+                    blocking, login detection, and same-site-only navigation
+                    (redirects/soft-redirects/links all stay within the
+                    requested URL's own site) still apply. "user" and
+                    "search" behave identically; use "search" for a link
+                    picked from search results.
       responses:
         "200":
           description: >-
@@ -72,5 +85,11 @@ paths:
                       properties:
                         text: { type: string }
                         url: { type: string }
+                  verified_official:
+                    type: boolean
+                    description: >-
+                      Present when a fetch was actually attempted. True if
+                      the final page's domain is on the configured allowlist
+                      or ends in .go.kr, else false.
         "400":
           description: Malformed request body.

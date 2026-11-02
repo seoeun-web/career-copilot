@@ -50,6 +50,25 @@ covered by `example.com`).
   use (a `location.href` buried in a conditional on an otherwise
   content-rich page is left alone, since it may never actually run).
 
+## source_type: fetching a link that isn't on the allowlist
+
+Pass `source_type: "user"` or `source_type: "search"` (identical behavior
+— "search" is for a link picked from search results) to skip the
+configured allowlist for that one call. Everything else still applies:
+https-only, private-IP/SSRF blocking, login detection, and a 10s/2MB cap.
+Redirects, soft-redirects, and returned `links` are restricted to the
+*same site* as the originally requested URL (its domain under a small
+built-in Korean-suffix-aware heuristic in `derive_base_domain` — not a
+full public-suffix list, but enough to treat `license.x.or.kr` and
+`www.x.or.kr` as the same site without opening up all of `.or.kr`).
+
+Every fetch result (any `상태`) also includes `verified_official`: `true`
+if the final page's domain is on the configured allowlist or ends in
+`.go.kr`, else `false`. In default (no `source_type`) mode this is
+trivially `true` whenever a fetch happens at all, since the allowlist was
+already enforced — it's mainly useful with `source_type` to check whether
+a search result actually landed on a known-official or `.go.kr` domain.
+
 ## Date extraction
 
 Every visible text line (after stripping tags/scripts/styles) is scanned
@@ -75,7 +94,7 @@ Links to disallowed domains, non-https links, `#fragment`/`javascript:`/
   `{"success": false, "message": "요청 실패: <reason>"}`.
 - An actual fetch attempt always returns `{"success": true, "상태": ...,
   "source": ..., "fetchedAt": <KST ISO8601>, "events": [...], "links": [...],
-  "message": ...}`.
+  "verified_official": true|false, "message": ...}`.
 
 ## Register as a Dify custom tool
 

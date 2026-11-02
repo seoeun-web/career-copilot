@@ -255,6 +255,30 @@ def is_domain_allowed(hostname: str, allowed: set[str]) -> bool:
     return any(hostname == a or hostname.endswith("." + a) for a in allowed)
 
 
+# Korean second-level public-suffix labels where the registrable domain is
+# the label in front of them (e.g. "q-net.or.kr", not "or.kr"). Not a full
+# public-suffix-list implementation — good enough to scope same-domain
+# navigation for source_type="user"/"search" without a PSL dependency.
+KR_SLD_SUFFIXES = {"co.kr", "or.kr", "go.kr", "ac.kr", "ne.kr", "pe.kr", "re.kr", "ms.kr", "hs.kr", "es.kr"}
+
+
+def derive_base_domain(hostname: str) -> str:
+    labels = (hostname or "").lower().split(".")
+    if len(labels) <= 2:
+        return ".".join(labels)
+    last_two = ".".join(labels[-2:])
+    if last_two in KR_SLD_SUFFIXES:
+        return ".".join(labels[-3:])
+    return last_two
+
+
+def is_verified_official(hostname: str) -> bool:
+    hostname = (hostname or "").lower()
+    if hostname == "go.kr" or hostname.endswith(".go.kr"):
+        return True
+    return is_domain_allowed(hostname, get_allowed_domains())
+
+
 def unsafe_host_reason(hostname: str) -> str | None:
     try:
         infos = socket.getaddrinfo(hostname, 443, proto=socket.IPPROTO_TCP)
@@ -271,17 +295,26 @@ def unsafe_host_reason(hostname: str) -> str | None:
     return None
 
 
-def validate_url_or_reason(url: str) -> str | None:
+def validate_url_or_reason(url: str, allowed_override: set[str] | None = None) -> str | None:
+    """allowed_override, when given, replaces the configured allowlist check
+    with membership in that specific set (used by source_type="user"/"search"
+    to scope navigation to the single site the caller originally asked for,
+    instead of the globally configured domain allowlist). https-only and the
+    private-IP/SSRF check always apply regardless."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https":
         return "https만 허용됩니다"
     if not parsed.hostname:
         return "URL 형식이 올바르지 않습니다"
-    allowed = get_allowed_domains()
-    if not allowed:
-        return "허용된 도메인이 설정되지 않았습니다"
-    if not is_domain_allowed(parsed.hostname, allowed):
-        return f"허용되지 않는 도메인입니다 (허용: {', '.join(sorted(allowed))})"
+    if allowed_override is not None:
+        if not is_domain_allowed(parsed.hostname, allowed_override):
+            return "다른 도메인으로 이동할 수 없습니다"
+    else:
+        allowed = get_allowed_domains()
+        if not allowed:
+            return "허용된 도메인이 설정되지 않았습니다"
+        if not is_domain_allowed(parsed.hostname, allowed):
+            return f"허용되지 않는 도메인입니다 (허용: {', '.join(sorted(allowed))})"
     return unsafe_host_reason(parsed.hostname)
 
 
@@ -306,6 +339,7 @@ def _result(
     message: str,
     events: list[dict] | None = None,
     links: list[dict] | None = None,
+    verified_official: bool | None = None,
 ) -> dict:
     return {
         "success": True,
@@ -314,6 +348,7 @@ def _result(
         "fetchedAt": datetime.now(KST).isoformat(),
         "events": events or [],
         "links": links or [],
+        "verified_official": verified_official,
         "message": message,
     }
 
@@ -322,22 +357,42 @@ def _fail(reason: str) -> dict:
     return {"success": False, "message": f"요청 실패: {reason}"}
 
 
-def fetch_page(url) -> dict:
+def fetch_page(url, source_type: str | None = None) -> dict:
     if not isinstance(url, str) or not url.strip():
         return _fail("url 값이 올바르지 않습니다")
+    if source_type is not None and source_type not in ("user", "search"):
+        return _fail("source_type 값이 올바르지 않습니다 (user 또는 search)")
 
     current_url = normalize_url(url)
+
+    # source_type="user"/"search": skip the configured domain allowlist (the
+    # link came from the user or a search result, not our curated list), but
+    # still require https, block private IPs, detect logins, and restrict
+    # all navigation (redirects, soft-redirects, returned links) to the same
+    # site the caller originally asked for.
+    if source_type in ("user", "search"):
+        initial_host = urllib.parse.urlsplit(current_url).hostname or ""
+        allowed_override: set[str] | None = {derive_base_domain(initial_host)} if initial_host else set()
+    else:
+        allowed_override = None
+
+    def effective_allowed() -> set[str]:
+        return allowed_override if allowed_override is not None else get_allowed_domains()
+
+    def current_verified() -> bool:
+        return is_verified_official(urllib.parse.urlsplit(current_url).hostname)
+
     opener = urllib.request.build_opener(_NoRedirect)
     http_redirects_used = 0
     soft_redirects_used = 0
 
     while True:
-        reason = validate_url_or_reason(current_url)
+        reason = validate_url_or_reason(current_url, allowed_override)
         if reason:
             return _fail(reason)
 
         if looks_like_login_url(current_url):
-            return _result("로그인 필요", url, "로그인 페이지로 이동이 감지됐습니다")
+            return _result("로그인 필요", url, "로그인 페이지로 이동이 감지됐습니다", verified_official=current_verified())
 
         req = urllib.request.Request(current_url, headers={"User-Agent": USER_AGENT})
         try:
@@ -348,26 +403,32 @@ def fetch_page(url) -> dict:
                     return _fail("리다이렉트가 너무 많습니다")
                 location = e.headers.get("Location")
                 if not location:
-                    return _result("읽을 수 없음", url, f"리다이렉트 응답에 Location이 없습니다 (status={e.code})")
+                    return _result(
+                        "읽을 수 없음", url, f"리다이렉트 응답에 Location이 없습니다 (status={e.code})",
+                        verified_official=current_verified(),
+                    )
                 current_url = normalize_url(urllib.parse.urljoin(current_url, location))
                 http_redirects_used += 1
                 continue
-            return _result("읽을 수 없음", url, f"HTTP 오류 (status={e.code})")
+            return _result("읽을 수 없음", url, f"HTTP 오류 (status={e.code})", verified_official=current_verified())
         except TimeoutError:
-            return _result("읽을 수 없음", url, "요청 시간이 초과되었습니다")
+            return _result("읽을 수 없음", url, "요청 시간이 초과되었습니다", verified_official=current_verified())
         except urllib.error.URLError as e:
             if isinstance(e.reason, TimeoutError):
-                return _result("읽을 수 없음", url, "요청 시간이 초과되었습니다")
-            return _result("읽을 수 없음", url, f"연결 실패: {e.reason}")
+                return _result("읽을 수 없음", url, "요청 시간이 초과되었습니다", verified_official=current_verified())
+            return _result("읽을 수 없음", url, f"연결 실패: {e.reason}", verified_official=current_verified())
 
         with resp:
             content_type = resp.headers.get("Content-Type", "")
             if content_type and "html" not in content_type.lower() and "xml" not in content_type.lower():
-                return _result("읽을 수 없음", url, f"HTML 응답이 아닙니다 (Content-Type: {content_type})")
+                return _result(
+                    "읽을 수 없음", url, f"HTML 응답이 아닙니다 (Content-Type: {content_type})",
+                    verified_official=current_verified(),
+                )
 
             body = resp.read(MAX_RESPONSE_BYTES + 1)
             if len(body) > MAX_RESPONSE_BYTES:
-                return _result("읽을 수 없음", url, "응답 크기가 2MB를 초과했습니다")
+                return _result("읽을 수 없음", url, "응답 크기가 2MB를 초과했습니다", verified_official=current_verified())
 
             charset = resp.headers.get_content_charset() or "utf-8"
             try:
@@ -377,7 +438,7 @@ def fetch_page(url) -> dict:
 
         text, has_password_input, raw_links = extract_text_and_login_flag(html_text)
         if has_password_input:
-            return _result("로그인 필요", url, "로그인 폼이 감지됐습니다")
+            return _result("로그인 필요", url, "로그인 폼이 감지됐습니다", verified_official=current_verified())
 
         meaningful_len = len(re.sub(r"\s+", "", text))
 
@@ -387,18 +448,25 @@ def fetch_page(url) -> dict:
                 kind, target = soft
                 next_url = normalize_url(urllib.parse.urljoin(current_url, target))
                 if looks_like_login_url(next_url):
-                    return _result("로그인 필요", url, "로그인 페이지로 이동이 감지됐습니다")
-                if validate_url_or_reason(next_url) is None:
-                    logger.info("following a %s within the allowlist", kind)
+                    return _result(
+                        "로그인 필요", url, "로그인 페이지로 이동이 감지됐습니다", verified_official=current_verified()
+                    )
+                if validate_url_or_reason(next_url, allowed_override) is None:
+                    logger.info("following a %s within the same site", kind)
                     current_url = next_url
                     soft_redirects_used += 1
                     continue
 
         if meaningful_len < JS_ONLY_TEXT_THRESHOLD:
-            return _result("읽을 수 없음", url, "자바스크립트 렌더링 페이지로 추정되어 본문을 읽을 수 없습니다")
+            return _result(
+                "읽을 수 없음", url, "자바스크립트 렌더링 페이지로 추정되어 본문을 읽을 수 없습니다",
+                verified_official=current_verified(),
+            )
 
-        links = extract_links(raw_links, current_url, get_allowed_domains())
-        return _result("읽음", url, "", events=extract_events(text), links=links)
+        links = extract_links(raw_links, current_url, effective_allowed())
+        return _result(
+            "읽음", url, "", events=extract_events(text), links=links, verified_official=current_verified()
+        )
 
 
 # --- HTTP server --------------------------------------------------------
@@ -432,7 +500,7 @@ class FetchHandler(BaseHTTPRequestHandler):
             return
 
         logger.info("fetch request received")
-        self._send_json(200, fetch_page(data.get("url")))
+        self._send_json(200, fetch_page(data.get("url"), source_type=data.get("source_type")))
 
     def log_message(self, fmt: str, *args) -> None:
         logger.info("%s - %s", self.address_string(), fmt % args)
