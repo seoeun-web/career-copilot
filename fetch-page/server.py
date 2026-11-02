@@ -21,7 +21,7 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
@@ -37,6 +37,7 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 5
 JS_ONLY_TEXT_THRESHOLD = 200  # heuristic: fewer non-whitespace chars than this looks like a JS shell
 MAX_SOFT_REDIRECTS = 3  # meta-refresh / script-redirect / frame hops, separate from HTTP 3xx hops
+MAX_EVENTS = 30  # events capped in the response; total_events reports the true count
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -68,11 +69,20 @@ logger = logging.getLogger("fetch_page")
 
 
 class TextExtractor(HTMLParser):
+    """Collects visible text (for the generic line-based date scan), links,
+    and password-input detection. Text inside <table> is excluded from
+    get_text() — tables are parsed separately by TableParser so date
+    mentions there keep their row/column context instead of being
+    flattened into undifferentiated lines; links inside tables are still
+    captured normally.
+    """
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.chunks: list[str] = []
         self.links: list[dict] = []
         self._skip_depth = 0
+        self._table_depth = 0
         self._anchor_depth = 0
         self._anchor_href: str | None = None
         self._anchor_text_parts: list[str] = []
@@ -82,6 +92,8 @@ class TextExtractor(HTMLParser):
         if tag in SKIP_TAGS:
             self._skip_depth += 1
             return
+        if tag == "table":
+            self._table_depth += 1
         if tag == "input":
             attr_dict = dict(attrs)
             if (attr_dict.get("type") or "").lower() == "password":
@@ -102,6 +114,8 @@ class TextExtractor(HTMLParser):
         if tag in SKIP_TAGS:
             self._skip_depth = max(0, self._skip_depth - 1)
             return
+        if tag == "table":
+            self._table_depth = max(0, self._table_depth - 1)
         if tag == "a" and self._anchor_depth > 0:
             self._anchor_depth -= 1
             if self._anchor_depth == 0:
@@ -114,7 +128,8 @@ class TextExtractor(HTMLParser):
     def handle_data(self, data):
         if self._skip_depth:
             return
-        self.chunks.append(data)
+        if not self._table_depth:
+            self.chunks.append(data)
         if self._anchor_depth > 0:
             self._anchor_text_parts.append(data)
 
@@ -131,8 +146,9 @@ def extract_text_and_login_flag(html_content: str) -> tuple[str, bool, list[dict
     return parser.get_text(), parser.has_password_input, parser.links
 
 
-def extract_links(raw_links: list[dict], base_url: str, allowed: set[str], limit: int = 50) -> list[dict]:
+def extract_links(raw_links: list[dict], base_url: str, allowed: set[str], limit: int = 20) -> list[dict]:
     out = []
+    seen = set()
     for link in raw_links:
         href = (link.get("href") or "").strip()
         if not href or href.startswith("#") or href.lower().startswith(("javascript:", "mailto:", "tel:")):
@@ -142,10 +158,34 @@ def extract_links(raw_links: list[dict], base_url: str, allowed: set[str], limit
         if parsed.scheme != "https" or not is_domain_allowed(parsed.hostname or "", allowed):
             continue
         text = re.sub(r"\s+", " ", link.get("text", "")).strip()
+        if not text:
+            continue
+        key = (text, absolute)
+        if key in seen:
+            continue
+        seen.add(key)
         out.append({"text": text, "url": absolute})
         if len(out) >= limit:
             break
     return out
+
+
+def pair_dates_in_segment(line: str) -> list[dict]:
+    """Finds date matches in one line/cell of text and pairs adjacent
+    matches joined by '~' into a single range; other matches become
+    single-date spans (start == end). Returns [{"start", "end"}]."""
+    matches = list(DATE_PATTERN.finditer(line))
+    spans = []
+    i = 0
+    while i < len(matches):
+        m = matches[i]
+        if i + 1 < len(matches) and "~" in line[m.end() : matches[i + 1].start()]:
+            spans.append({"start": m.group(), "end": matches[i + 1].group()})
+            i += 2
+            continue
+        spans.append({"start": m.group(), "end": m.group()})
+        i += 1
+    return spans
 
 
 def extract_events(text: str) -> list[dict]:
@@ -154,19 +194,148 @@ def extract_events(text: str) -> list[dict]:
         line = re.sub(r"\s+", " ", raw_line).strip()
         if not line:
             continue
-        matches = list(DATE_PATTERN.finditer(line))
-        if not matches:
-            continue
-        i = 0
-        while i < len(matches):
-            m = matches[i]
-            if i + 1 < len(matches) and "~" in line[m.end() : matches[i + 1].start()]:
-                events.append({"start": m.group(), "end": matches[i + 1].group(), "text": line})
-                i += 2
-                continue
-            events.append({"start": m.group(), "end": m.group(), "text": line})
-            i += 1
+        for span in pair_dates_in_segment(line):
+            events.append({**span, "text": line})
     return events
+
+
+def extract_cell_events(cell_text: str, row_label: str, col_label: str) -> list[dict]:
+    line = re.sub(r"\s+", " ", cell_text).strip()
+    if not line:
+        return []
+    return [
+        {"row": row_label, "label": col_label, **span, "text": line} for span in pair_dates_in_segment(line)
+    ]
+
+
+class TableParser(HTMLParser):
+    """Extracts <table> structure as rows of {tag, text} cells, so dates
+    can be attached to their row/column header instead of being flattened
+    into undifferentiated text. For a nest of tables, only the outermost
+    table is recorded as its own table (inner table content is absorbed as
+    plain text inside whatever cell contains it)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables: list[list[list[dict]]] = []
+        self._table_stack: list[list[list[dict]]] = []
+        self._row: list[dict] | None = None
+        self._cell: list[str] | None = None
+        self._cell_tag: str | None = None
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if tag == "table":
+            self._table_stack.append([])
+        elif tag == "tr":
+            if self._table_stack:
+                self._row = []
+        elif tag in ("td", "th"):
+            if self._row is not None:
+                self._cell = []
+                self._cell_tag = tag
+        elif tag == "br":
+            if self._cell is not None:
+                self._cell.append("\n")
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag in SKIP_TAGS:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if tag in ("td", "th"):
+            if self._row is not None and self._cell is not None:
+                self._row.append({"tag": self._cell_tag, "text": "".join(self._cell)})
+            self._cell = None
+            self._cell_tag = None
+        elif tag == "tr":
+            if self._table_stack and self._row is not None:
+                self._table_stack[-1].append(self._row)
+            self._row = None
+        elif tag == "table":
+            if self._table_stack:
+                table = self._table_stack.pop()
+                if not self._table_stack:
+                    self.tables.append(table)
+
+    def handle_data(self, data):
+        if self._skip_depth:
+            return
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def parse_tables(html_text: str) -> list[list[list[dict]]]:
+    parser = TableParser()
+    try:
+        parser.feed(html_text)
+    except Exception:
+        pass
+    return parser.tables
+
+
+def table_text_length(tables: list[list[list[dict]]]) -> int:
+    """Non-whitespace character count across all table cells — added back
+    into the JS-only-page length heuristic, since table text is excluded
+    from the general text stream (see TextExtractor) to avoid duplicating
+    dates between the line-based and table-based extractors."""
+    return sum(len(re.sub(r"\s+", "", cell["text"])) for table in tables for row in table for cell in row)
+
+
+def extract_table_events(tables: list[list[list[dict]]]) -> list[dict]:
+    events = []
+    for table in tables:
+        if not table:
+            continue
+        # The first row where at least half the cells are <th> is treated
+        # as the header row (column index -> header text). No such row ->
+        # headers stay empty and every event's label is "" (never guessed).
+        header_idx = None
+        headers: dict[int, str] = {}
+        for ridx, row in enumerate(table):
+            if row and 2 * sum(1 for c in row if c["tag"] == "th") >= len(row):
+                header_idx = ridx
+                for cidx, cell in enumerate(row):
+                    label = re.sub(r"\s+", " ", cell["text"]).strip()
+                    if label:
+                        headers[cidx] = label
+                break
+        for ridx, row in enumerate(table):
+            if ridx == header_idx or not row:
+                continue
+            row_label = re.sub(r"\s+", " ", row[0]["text"]).strip()
+            for cidx, cell in enumerate(row):
+                events.extend(extract_cell_events(cell["text"], row_label, headers.get(cidx, "")))
+    return events
+
+
+def parse_date_loose(s: str) -> date | None:
+    m = re.match(r"^(\d{4})[.\-](\d{1,2})[.\-](\d{1,2})$", (s or "").strip())
+    if not m:
+        return None  # e.g. "M월 D일" has no year and can't be safely parsed
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def prioritize_events(events: list[dict], today: date, limit: int) -> tuple[list[dict], int]:
+    """Rows with a start/end date on or after `today` are listed first
+    (document order preserved within each group); events whose date can't
+    be parsed (e.g. "M월 D일", no year) are treated as not-clearly-future.
+    Returns (events capped at `limit`, total count before capping)."""
+    total = len(events)
+    future, other = [], []
+    for ev in events:
+        d = parse_date_loose(ev.get("start")) or parse_date_loose(ev.get("end"))
+        (future if d is not None and d >= today else other).append(ev)
+    return (future + other)[:limit], total
 
 
 def looks_like_login_url(url: str) -> bool:
@@ -338,15 +507,18 @@ def _result(
     source: str,
     message: str,
     events: list[dict] | None = None,
+    total_events: int | None = None,
     links: list[dict] | None = None,
     verified_official: bool | None = None,
 ) -> dict:
+    events = events or []
     return {
         "success": True,
         "상태": status,
         "source": source,
         "fetchedAt": datetime.now(KST).isoformat(),
-        "events": events or [],
+        "events": events,
+        "total_events": total_events if total_events is not None else len(events),
         "links": links or [],
         "verified_official": verified_official,
         "message": message,
@@ -442,7 +614,8 @@ def fetch_page(url, source_type: str | None = None) -> dict:
         if has_password_input:
             return _result("로그인 필요", url, "로그인 폼이 감지됐습니다", verified_official=current_verified())
 
-        meaningful_len = len(re.sub(r"\s+", "", text))
+        tables = parse_tables(html_text)
+        meaningful_len = len(re.sub(r"\s+", "", text)) + table_text_length(tables)
 
         if soft_redirects_used < MAX_SOFT_REDIRECTS:
             soft = detect_soft_redirect(html_text, meaningful_len)
@@ -465,9 +638,19 @@ def fetch_page(url, source_type: str | None = None) -> dict:
                 verified_official=current_verified(),
             )
 
-        links = extract_links(raw_links, current_url, effective_allowed())
+        table_events = extract_table_events(tables)
+        all_events = table_events + extract_events(text)
+        today = datetime.now(KST).date()
+        capped_events, total_events = prioritize_events(all_events, today, MAX_EVENTS)
+
+        # A page whose dates came from a table is usually a schedule table
+        # in its own right — the surrounding nav/menu links add little and
+        # cost response size, so they're skipped once table events exist.
+        links = [] if table_events else extract_links(raw_links, current_url, effective_allowed())
+
         return _result(
-            "읽음", url, "", events=extract_events(text), links=links, verified_official=current_verified()
+            "읽음", url, "",
+            events=capped_events, total_events=total_events, links=links, verified_official=current_verified(),
         )
 
 

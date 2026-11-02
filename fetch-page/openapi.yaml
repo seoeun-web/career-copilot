@@ -69,19 +69,41 @@ paths:
                     description: ISO 8601 timestamp in KST.
                   events:
                     type: array
+                    maxItems: 30
+                    description: >-
+                      Capped at 30, prioritized so events dated today (KST)
+                      or later come first (document order preserved within
+                      each group); see total_events for the true count.
+                      Dates in a <table> get row/label from that row/column
+                      (never guessed — label is "" if no header was found);
+                      dates outside a table omit row/label entirely.
                     items:
                       type: object
                       properties:
+                        row:
+                          type: string
+                          description: Table only — verbatim text of the row's first cell.
+                        label:
+                          type: string
+                          description: Table only — verbatim column header text, or "" if none was found.
                         start: { type: string }
                         end: { type: string }
-                        text: { type: string }
+                        text:
+                          type: string
+                          description: Verbatim source text (the table cell, or the matched line).
+                  total_events:
+                    type: integer
+                    description: Total events found before the 30-item cap.
                   links:
                     type: array
-                    maxItems: 50
+                    maxItems: 20
                     description: >-
                       Links on the page pointing to another page on an
-                      allowed domain (menu or body), in document order,
-                      capped at 50. Link text is verbatim from the page.
+                      allowed domain (menu or body), deduplicated,
+                      non-empty text only, in document order, capped at 20.
+                      Omitted (empty) whenever any event came from a table,
+                      since that page's table is usually the point. Link
+                      text is verbatim from the page.
                     items:
                       type: object
                       properties:

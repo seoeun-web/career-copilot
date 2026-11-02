@@ -74,21 +74,37 @@ a search result actually landed on a known-official or `.go.kr` domain.
 
 ## Date extraction
 
-Every visible text line (after stripping tags/scripts/styles) is scanned
-for `YYYY.MM.DD`, `YYYY-MM-DD`, and `M월 D일`. Matched text is never
-reformatted or guessed — `start`/`end` are the literal matched substrings.
-Two dates on the same line joined by `~` become one range event; other
-matches become single-date events (`start == end`). A line with no match
-produces no event. A page with no dates anywhere returns `events: []`.
+Scanned for `YYYY.MM.DD`, `YYYY-MM-DD`, and `M월 D일`. Matched text is
+never reformatted or guessed — `start`/`end` are the literal matched
+substrings. Two dates joined by `~` in the same line/cell become one
+range event; other matches become single-date events (`start == end`).
+
+- **Inside a `<table>`**: each cell is scanned on its own (not flattened
+  together with its row-mates), so a range spanning two cells is never
+  wrongly merged. Each event gets `row` (verbatim text of that row's first
+  cell) and `label` (verbatim text of the column header — the first row
+  where at least half the cells are `<th>`; no such row → every `label`
+  in that table is `""`, never guessed). A cell with multiple sub-ranges
+  (e.g. "정기접수: A~B 특별추가: C~D") yields one event per `~`-joined pair,
+  all sharing the same `row`/`label`/`text`.
+- **Outside a table**: the old line-based scan (no `row`/`label` keys).
+  A page's table content is excluded from this scan, so the same date
+  is never reported twice.
+- `events` is capped at 30, with rows dated today (KST) or later listed
+  first (document order preserved within each group) — see `total_events`
+  for the count before capping. A page with no dates returns `events: []`.
 
 ## Link extraction
 
 Every `<a href>` on the page (menu or body) whose resolved absolute URL
 is `https://` and on the domain allowlist (subdomains included) is
-returned as `{"text": ..., "url": ...}`, in document order, capped at 50.
-Links to disallowed domains, non-https links, `#fragment`/`javascript:`/
-`mailto:`/`tel:` links are dropped. Link text is the page's own text
-(only whitespace is collapsed) — never paraphrased.
+returned as `{"text": ..., "url": ...}`, in document order, deduplicated,
+non-empty text only, capped at 20. Links to disallowed domains, non-https
+links, `#fragment`/`javascript:`/`mailto:`/`tel:` links are dropped. Link
+text is the page's own text (only whitespace is collapsed) — never
+paraphrased. **Omitted (`[]`) whenever any event came from a table** —
+that table is usually the point of the page, and skipping links keeps
+the response smaller.
 
 ## Response shape
 
@@ -96,8 +112,9 @@ Links to disallowed domains, non-https links, `#fragment`/`javascript:`/
   domain, non-https, private IP, blocked/too-many redirects) return
   `{"success": false, "message": "요청 실패: <reason>"}`.
 - An actual fetch attempt always returns `{"success": true, "상태": ...,
-  "source": ..., "fetchedAt": <KST ISO8601>, "events": [...], "links": [...],
-  "verified_official": true|false, "message": ...}`.
+  "source": ..., "fetchedAt": <KST ISO8601>, "events": [...],
+  "total_events": <int>, "links": [...], "verified_official": true|false,
+  "message": ...}`.
 
 ## Register as a Dify custom tool
 
