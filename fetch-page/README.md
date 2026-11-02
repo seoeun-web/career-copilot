@@ -74,25 +74,56 @@ a search result actually landed on a known-official or `.go.kr` domain.
 
 ## Date extraction
 
-Scanned for `YYYY.MM.DD`, `YYYY-MM-DD`, and `M월 D일`. Matched text is
-never reformatted or guessed — `start`/`end` are the literal matched
-substrings. Two dates joined by `~` in the same line/cell become one
+Scanned for `YYYY.MM.DD`, `YYYY-MM-DD`, `YYYY년 MM월 DD일`, and the
+year-less `M월 D일`. Matched text is never reformatted or guessed —
+`start`/`end` are the literal matched substrings, and a year is never
+inferred for a year-less date (`year_known: false` marks it; `true` only
+when every date in the event's start/end began with an explicit 4-digit
+year — a range mixing a year-bearing date with a year-less one is
+`false`). Two dates joined by `~` in the same line/cell/dd become one
 range event; other matches become single-date events (`start == end`).
+
+Every event carries `group` and `label`, from whichever of these three
+sources applies:
 
 - **Inside a `<table>`**: each cell is scanned on its own (not flattened
   together with its row-mates), so a range spanning two cells is never
-  wrongly merged. Each event gets `row` (verbatim text of that row's first
-  cell) and `label` (verbatim text of the column header — the first row
-  where at least half the cells are `<th>`; no such row → every `label`
-  in that table is `""`, never guessed). A cell with multiple sub-ranges
-  (e.g. "정기접수: A~B 특별추가: C~D") yields one event per `~`-joined pair,
-  all sharing the same `row`/`label`/`text`.
-- **Outside a table**: the old line-based scan (no `row`/`label` keys).
-  A page's table content is excluded from this scan, so the same date
-  is never reported twice.
-- `events` is capped at 30, with rows dated today (KST) or later listed
-  first (document order preserved within each group) — see `total_events`
-  for the count before capping. A page with no dates returns `events: []`.
+  wrongly merged. `row` is the verbatim text of that row's first cell;
+  `label` is the column header (the first row where at least half the
+  cells are `<th>`; no such row, or no header for that column → falls
+  back to sniffing a "이름 :" prefix straight off the cell text, same as
+  free text below; still nothing → `""`, never guessed). `group` is the
+  nearest heading (`<h1>`-`<h6>`) before that `<table>` opened.
+- **A definition list (`<dl><dt>...</dt><dd>...</dd></dl>`)**: each
+  `<dd>`'s dates are labeled with its `<dt>`'s text verbatim (e.g.
+  `<dt>접수기간</dt>` labels everything in the following `<dd>`). `row` is
+  always `""` here (no table row concept). Used for per-session pages
+  like HSK's `schedule.aspx?exam_type=...`, which has no table at all.
+- **Free-flowing text** (not inside a table or dt/dd): the line-based
+  scan, now also sniffing a label from the "이름 :" immediately before
+  the date (e.g. "시험일자 : 10월 17일" → `label: "시험일자"`; no such
+  prefix → `""`, never guessed). `row` is always `""`.
+
+In every case, `group` is the verbatim text of the nearest preceding
+heading (`<h1>`-`<h6>`) — `""` if none precedes it — so a page with
+several exam blocks, each under its own heading (e.g. HSK's main page:
+HSK IBT / HSK 지필 / HSKK IBT / YCT, each further split into sub-headings
+like "중국어 능력 평가 1-6급"), keeps each block's 시험일자/접수기간 pairs
+distinguishable instead of flattening every block into one
+undifferentiated sequence — two events from the same block always share
+the same `group`. A page's table and dt/dd content is excluded from the
+free-text scan, so the same date is never reported twice.
+
+A date next to 약관/개인정보처리방침/개인정보취급방침/시행일/공고일자/게시일/
+저작권 (terms of service, privacy policy, enactment/notice/posting dates,
+copyright) is dropped — those are page boilerplate, never a real exam
+date.
+
+`events` is deduplicated by `(group, label, start, end)` (an identical
+combination surfaces only once), then capped at 30 with rows dated today
+(KST) or later listed first (document order preserved within that group,
+then the rest) — see `total_events` for the count before capping and
+deduplication. A page with no dates returns `events: []`.
 
 ## Link extraction
 
@@ -109,11 +140,13 @@ the response smaller.
 ## Schedule-cache auto-save (보관함)
 
 When `source_type` is `"official"` (default) **and** the fetched page
-resolves as `verified_official`, every table event with a non-empty
+resolves as `verified_official`, every **table** event with a non-empty
 `label` is automatically upserted (by 시험명+회차+항목, 시험명 derived from
 the page's own `derive_base_domain(hostname)`) into the local SQLite
 시험 일정 보관함 store at `../data/schedule_cache.db`, via the shared
-`../schedule_cache_store.py` module (`upsert_cache_entry`) —
+`../schedule_cache_store.py` module (`upsert_cache_entry`) — dt/dd- and
+free-text-sourced events are never auto-saved (they have no `row`, which
+the cache's 시험명+회차+항목 key needs to stay unique per session).
 [notion-records](../notion-records/)' `list_record type="보관함"` reads
 from that same store. `source_type: "user"/"search"` never writes to it,
 even if the page happens to verify as official. A cache-write failure is

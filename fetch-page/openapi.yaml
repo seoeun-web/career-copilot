@@ -12,7 +12,7 @@ info:
     is written to from a fetch; source_type "user"/"search" never writes to
     it, even if that page happens to verify as official. This has no effect
     on the request/response shape below.
-  version: 1.1.0
+  version: 1.2.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
@@ -79,24 +79,56 @@ paths:
                     description: >-
                       Capped at 30, prioritized so events dated today (KST)
                       or later come first (document order preserved within
-                      each group); see total_events for the true count.
-                      Dates in a <table> get row/label from that row/column
-                      (never guessed — label is "" if no header was found);
-                      dates outside a table omit row/label entirely.
+                      that group, then the rest); see total_events for the
+                      true count. Deduplicated by (group, label, start,
+                      end) — an identical combination surfaces only once.
+                      A date next to 약관/개인정보처리방침/시행일/공고일자/
+                      게시일/저작권 (terms of service, privacy policy,
+                      enactment/notice/posting dates, copyright) is never
+                      included — those are page boilerplate, not exam
+                      dates.
                     items:
                       type: object
                       properties:
-                        row:
+                        group:
                           type: string
-                          description: Table only — verbatim text of the row's first cell.
+                          description: >-
+                            The nearest preceding heading (h1-h6) text,
+                            verbatim — "" if none precedes it. Lets a page
+                            with several exam blocks under their own
+                            headings (e.g. HSK IBT / HSK 지필 / HSKK / YCT)
+                            keep each block's 시험일자/접수기간 pairs
+                            distinguishable instead of flattening every
+                            block into one undifferentiated sequence; two
+                            events from the same block always share the
+                            same group.
                         label:
                           type: string
-                          description: Table only — verbatim column header text, or "" if none was found.
+                          description: >-
+                            The name before the date: a table's column
+                            header (<th>), a definition list's <dt> text
+                            for its <dd>'s dates, or (for free-flowing
+                            text) the "이름 :" immediately before the date
+                            (e.g. "시험일자 : 10월 17일" -> "시험일자").
+                            Never guessed — "" if none of these apply.
+                        row:
+                          type: string
+                          description: Table only — verbatim text of the row's first cell; "" otherwise.
                         start: { type: string }
                         end: { type: string }
                         text:
                           type: string
-                          description: Verbatim source text (the table cell, or the matched line).
+                          description: Verbatim source text (the table cell, the dd's text, or the matched line).
+                        year_known:
+                          type: boolean
+                          description: >-
+                            True only if every date in this event's
+                            start/end began with an explicit 4-digit year.
+                            A date with no year (e.g. "11월 16일") is kept
+                            exactly as written — the year is never guessed
+                            — so year_known=false marks it as such; a
+                            start/end range mixing a year-bearing date
+                            with a year-less one is year_known=false too.
                   total_events:
                     type: integer
                     description: Total events found before the 30-item cap.
