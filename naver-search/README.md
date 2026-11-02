@@ -45,11 +45,32 @@ Every result has `{"제목": ..., "링크": ..., "요약": ..., "도메인": ...
 unescaped. `도메인` is the hostname parsed out of `링크`.
 
 - `kind: "blog"` adds `작성일` (the API's `postdate`, `YYYYMMDD`).
-- `kind: "news"` adds `발행일` (`pubDate`) and `언론사링크` (`originallink`
-  — the publisher's own URL; `링크` can be a Naver-hosted copy instead).
+- `kind: "news"` adds `발행일` (normalized to `YYYY-MM-DD`) and `언론사링크`
+  (`originallink` — the publisher's own URL; `링크` can be a Naver-hosted
+  copy instead). See below — `display` is ignored for this kind.
 
 Failures (bad input, unsupported `kind`, missing credentials, Naver API
 error) return `{"success": false, "message": "검색 실패: <reason>"}`.
+
+## kind="news": sort and server-side filtering
+
+`display` is ignored — 50 are always fetched from Naver and filtered
+server-side, returning at most 15:
+
+- `sort`: `"date"` (newest first, the default) or `"sim"` (relevance).
+- `days` (default 30): drops anything published outside this window
+  (parsed from Naver's `pubDate`, compared in KST).
+- Drops Naver's own entertainment/sports aggregator subdomains (anything
+  with an `entertain.` or `sports.` label, e.g. `m.entertain.naver.com`,
+  `sports.news.naver.com`).
+- Drops an article whose 제목/요약 contain none of the query's
+  whitespace-split keywords.
+- Deduplicates by 언론사링크 (falling back to 링크), and drops near-identical
+  titles (whitespace/case-insensitive similarity ≥ 0.85) after the first.
+
+The response adds `sort`, `원본건수` (Naver's raw count, ≤50), and
+`필터후건수` (count after filtering, before the 15 cap) — `총건수` is
+`min(필터후건수, 15)`.
 
 ## Register as a Dify custom tool
 

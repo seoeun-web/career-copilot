@@ -32,7 +32,21 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 100
-                  description: Number of results to return. Defaults to 10.
+                  description: >-
+                    kind="web"/"blog" only — number of results to return.
+                    Defaults to 10. Ignored for kind="news" (see sort/days).
+                sort:
+                  type: string
+                  enum: ["date", "sim"]
+                  description: >-
+                    kind="news" only. "date" (newest first) is the default;
+                    pass "sim" for relevance order instead.
+                days:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    kind="news" only. Only articles published within this
+                    many days are kept. Defaults to 30.
       responses:
         "200":
           description: >-
@@ -47,6 +61,19 @@ paths:
                   success: { type: boolean }
                   query: { type: string }
                   kind: { type: string }
+                  sort:
+                    type: string
+                    description: kind="news" only — the sort actually used ("date" or "sim").
+                  원본건수:
+                    type: integer
+                    description: kind="news" only — how many Naver returned before filtering (up to 50).
+                  필터후건수:
+                    type: integer
+                    description: >-
+                      kind="news" only — how many passed all filters
+                      (days window, excluded domains, keyword relevance,
+                      link/near-duplicate-title dedup) before the
+                      15-result cap. 총건수 is min(필터후건수, 15).
                   총건수: { type: integer }
                   results:
                     type: array
@@ -54,16 +81,17 @@ paths:
                       type: object
                       description: >-
                         Always has 제목/링크/요약/도메인. kind="blog" adds
-                        작성일 (postdate). kind="news" adds 발행일 (pubDate)
-                        and 언론사링크 (originallink, the publisher's own URL
-                        — 링크 may be a Naver-hosted copy).
+                        작성일 (postdate, YYYYMMDD). kind="news" adds 발행일
+                        (normalized to YYYY-MM-DD) and 언론사링크
+                        (originallink, the publisher's own URL — 링크 may be
+                        a Naver-hosted copy).
                       properties:
                         제목: { type: string }
                         링크: { type: string }
                         요약: { type: string }
                         도메인: { type: string }
                         작성일: { type: string, description: "blog only, YYYYMMDD" }
-                        발행일: { type: string, description: "news only, RFC 822-ish" }
+                        발행일: { type: string, description: "news only, YYYY-MM-DD" }
                         언론사링크: { type: string, description: "news only" }
                   message: { type: string }
         "400":
