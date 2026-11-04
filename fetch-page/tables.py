@@ -11,7 +11,8 @@
 4. Transposed tables (labels down the first column, rounds across the top
    — e.g. "구분 | 제82회 | 제83회" / "시험일 | 2.13 | 5.23") are detected by
    their first-column cells reading like schedule labels, and read with
-   label = the leading column(s), row = the top cell of the column.
+   label = the leading column(s), row = the column's title cell(s) — several
+   title rows under a spanning corner ("제105회" over "PBT") are joined.
 """
 
 from __future__ import annotations
@@ -22,6 +23,11 @@ from typing import Callable
 # First-column words that mark a transposed table's label column.
 LABEL_WORD_RE = re.compile(r"시험일|시험일자|시험일시|접수|원서|발표|응시|시행일|수험표|결과|성적|등록|기간|마감|신청|일정|필기|실기")
 
+
+# A caption/heading that only names the widget ("… 일정 보기", "시험일정")
+# never labels the dates under it (server.GENERIC_SCHEDULE_TITLE_RE).
+GENERIC_TITLE_RE = re.compile(
+    r"일정\s*(?:보기|안내|확인|조회)\s*$|^\s*(?:\d{4}\s*년도?\s*)?(?:시험|시행|연간)\s*일정\s*$")
 
 YEAR_RE = re.compile(r"(20\d{2})\s*(?:년도|학년도|년)")
 BARE_YEAR_RE = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
@@ -141,7 +147,24 @@ def extract_table_events(
         )
         top_has_dates = any(cell_spans(_clean(c["text"])) for c in first[lead:])
         if label_like >= 2 and not top_has_dates and len(first) > lead:
-            for r in grid[1:]:
+            # Several title rows over the rounds ("제105회" / "PBT | IBT",
+            # the corner cell spanning them): the column's title is all of
+            # them joined — "제105회 PBT".
+            n_head = 1
+            while (n_head < len(grid) - 1 and grid[n_head] and grid[n_head][0].get("spanned")
+                   and _clean(grid[n_head][0]["text"]) == _clean(corner["text"])
+                   and not any(cell_spans(_clean(c["text"])) for c in grid[n_head][lead:])):
+                n_head += 1
+
+            def col_title(ci: int) -> str:
+                parts: list[str] = []
+                for hr in grid[:n_head]:
+                    t = _clean(hr[ci]["text"]) if ci < len(hr) else ""
+                    if t and t not in parts:
+                        parts.append(t)
+                return " ".join(parts)
+
+            for r in grid[n_head:]:
                 parts = []
                 for c in r[:lead]:
                     t = _clean(c["text"])
@@ -152,8 +175,7 @@ def extract_table_events(
                     c = r[ci]
                     if c.get("spanned"):
                         continue
-                    col_title = _clean(first[ci]["text"]) if ci < len(first) else ""
-                    emit(c["text"], col_title, label)
+                    emit(c["text"], col_title(ci), label)
             continue
 
         # --- normal orientation ------------------------------------------
@@ -171,7 +193,8 @@ def extract_table_events(
                 prev = headers.get(ci, "")
                 if t != prev and t not in prev.split(" / "):
                     headers[ci] = f"{prev} / {t}" if prev else t
-        blanket = "" if headers else (table.get("caption") or group)
+        blanket = "" if headers else next(
+            (t for t in (table.get("caption"), group) if t and not GENERIC_TITLE_RE.search(t)), "")
 
         for r in grid[header_rows:]:
             # Row title: every leading cell up to the first one with a date

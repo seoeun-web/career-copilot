@@ -100,6 +100,14 @@ def judge(result: dict, expect: dict, today: str) -> tuple[bool, str]:
     if expect.get("upcoming_exam"):
         if not has_upcoming():
             reasons.append("다가오는 시험일 없음")
+    if expect.get("upcoming_exam_rows"):
+        bare = [ev for ev in events if "exam" in label_kind(ev.get("label")) and re.match(r"\d{4}-", ev.get("end") or "")
+                and ev["end"] >= today and not ev.get("row")]
+        if bare:
+            reasons.append(f"회차 없는 시험일 {len(bare)}건")
+    if expect.get("registration_period"):
+        if not any("registration" in label_kind(ev.get("label")) and ev.get("start") != ev.get("end") for ev in events):
+            reasons.append("접수 기간 없음")
     if expect.get("registration"):
         if not any("registration" in label_kind(ev.get("label")) for ev in events):
             reasons.append("접수 label 없음")

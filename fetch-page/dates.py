@@ -13,8 +13,8 @@ parse_date_spans(text, verified, today) finds every date or date range in
 
 Recognized start forms: YYYY.MM.DD, YYYY-MM-DD, YYYY/MM/DD, "YYYY. M. D.",
 YYYY년 M월 D일, YY.MM.DD, M월 D일. A range is a start, optional weekday /
-time filler ("(화) 10:00", "오전 9시"), a separator (~ ∼ 〜 ～ – — or a
-spaced " - "), and an end that may omit the year ("11.10", "11월 10일") or
+time filler ("(화) 10:00", "오전 9시"), a separator (~ ∼ 〜 ～ – —, a
+spaced " - ", or "부터" — "…부터 1. 19.(월) 18:00까지"), and an end that may omit the year ("11.10", "11월 10일") or
 year+month ("10일") — those are inherited from the start. If the inherited
 end falls before the start, it rolls into the next year (next month when
 only the day was given). Weekday/time text stays in the event's `text`;
@@ -43,7 +43,7 @@ START_CELL_RE = re.compile(f"{FULL}|{TWO}|{MD}|{MDOT}")
 
 
 FILLER = r"(?:\s*\([^()\n]{1,8}\))?(?:\s*(?:오전|오후|AM|PM|am|pm)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분)?)(?:\s*(?:AM|PM|am|pm))?)?(?:\s*\([^()\n]{1,8}\))?"
-SEP = r"\s*(?:~|∼|〜|～|–|—|\s-\s)\s*"
+SEP = r"\s*(?:~|∼|〜|～|–|—|\s-\s|부터)\s*"
 END_RE = re.compile(
     FILLER + SEP + r"(?:"
     + FULL.replace("?P<y>", "?P<ey>").replace("?P<m>", "?P<em>").replace("?P<d>", "?P<ed>")

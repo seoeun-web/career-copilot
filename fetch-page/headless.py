@@ -150,6 +150,7 @@ def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15) -
 
                 html = page.content()
                 final_url = page.url
+                html += _collect_tab_panels(page, html, final_url, deadline=time.monotonic() + TAB_BUDGET_S)
                 return HeadlessResult(html=html, final_url=final_url, json_responses=json_responses)
             finally:
                 browser.close()
@@ -157,6 +158,53 @@ def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15) -
         return None
     finally:
         _semaphore.release()
+
+
+# Tabs: click each role="tab" (at most MAX_TABS, within TAB_BUDGET_S) and
+# keep the panel it shows when that panel wasn't already in the HTML (an
+# AJAX-filled tab). Hidden-but-present panels need no click — the parser
+# reads display:none content anyway.
+MAX_TABS = 8
+TAB_BUDGET_S = 6
+TAB_SETTLE_MS = 500
+_TABS_JS = """(max) => [...document.querySelectorAll('[role=tab]')].slice(0, max).map((t, i) => {
+  t.setAttribute('data-fp-tab', i);
+  const href = t.getAttribute('href') || '';
+  return {i, text: (t.innerText || t.textContent || '').trim().slice(0, 40),
+          nav: t.tagName === 'A' && href && !href.startsWith('#') && !href.startsWith('javascript')};
+})"""
+_PANEL_JS = """(i) => {
+  const t = document.querySelector('[data-fp-tab="' + i + '"]');
+  const id = t && t.getAttribute('aria-controls');
+  let p = id && document.getElementById(id);
+  if (!p) p = [...document.querySelectorAll('[role=tabpanel]')].find(e => e.offsetParent !== null);
+  return p ? p.innerHTML : '';
+}"""
+
+
+def _collect_tab_panels(page, html: str, start_url: str, deadline: float) -> str:
+    """Extra HTML: one <div role="tabpanel" aria-label="<tab text>"> per tab
+    whose shown panel is new. Never follows a tab that is a real link."""
+    extra = []
+    try:
+        tabs = page.evaluate(_TABS_JS, MAX_TABS)
+    except Exception:
+        return ""
+    for tab in tabs:
+        if time.monotonic() > deadline or tab["nav"] or not tab["text"]:
+            continue
+        try:
+            page.click(f'[data-fp-tab="{tab["i"]}"]', timeout=2000)
+            page.wait_for_timeout(TAB_SETTLE_MS)
+            if page.url != start_url:
+                break  # the click navigated after all: stop, keep what we had
+            panel = page.evaluate(_PANEL_JS, tab["i"])
+        except Exception:
+            continue
+        if panel and panel.strip() and panel not in html:
+            label = tab["text"].replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+            extra.append(f'<div role="tabpanel" aria-label="{label}" hidden>{panel}</div>')
+    return "".join(extra)
 
 
 # Elements click_discover may click: their visible text (whitespace

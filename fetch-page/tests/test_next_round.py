@@ -24,6 +24,9 @@ assert S._last_round([result], today) is None
 
 # Same (start, end, text): the labeled one stays, in document order.
 assert S.dedup_response_events([bare, r26, r25]) == [r26, r25]
+# …but two rounds on the same day are both kept.
+other = dict(r26, row="IBT 제12회")
+assert S.dedup_response_events([bare, r26, other]) == [r26, other]
 
 # Cache: start url, final_url and visited urls all hit; exam_name is part of the key.
 S._store_response("https://x.or.kr/", "T", None,

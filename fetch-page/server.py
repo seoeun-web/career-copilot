@@ -220,6 +220,23 @@ PARTICLE_END_RE = re.compile(r"[은는이가을를의에도와과로]$")
 LABEL_PREFIX_RE = re.compile(r"([^:\n：]{1,30}?)\s*[:：]\s*$")
 
 
+# A heading that only says "(…) 일정 보기 / 일정 조회" names the widget (a
+# link to the full schedule), not a block of it: kept as a group_hint,
+# never as the group (topik.go.kr's "2026년도 한국어능력시험 일정 보기").
+# "시험일정 안내" headings stay groups — they are real section titles, and
+# the group is part of the 보관함 key. Table captions use the wider
+# tables.GENERIC_TITLE_RE (never a blanket label).
+GENERIC_SCHEDULE_TITLE_RE = re.compile(r"일정\s*(?:보기|조회)\s*$")
+# What a round/variant title says: 제N회, N차, PBT/IBT/CBT, 국내/해외, N월, 상·하반기, 정기/수시/추가.
+ROUND_TITLE_RE = re.compile(
+    r"제?\s*\d+\s*(?:회|차)(?!\w*[:：])|\b(?:PBT|IBT|CBT)\b|국내|해외|국외|(?<!\d)\d{1,2}\s*월(?!\s*\d)|상반기|하반기|정기|수시|추가")
+ROUND_TITLE_MAX_CHARS = 40
+
+
+def is_generic_schedule_title(text: str) -> bool:
+    return bool(GENERIC_SCHEDULE_TITLE_RE.search(text or ""))
+
+
 def sniff_label(prefix_text: str) -> str:
     """The "이름 :" immediately before a date in free-flowing text (e.g.
     "시험일자 : 10월 17일" -> "시험일자"). Never guessed — "" if no such
@@ -329,6 +346,18 @@ class PageParser(HTMLParser):
         # heading's own text (and therefore current_group) is finalized.
         self._pending_heading_hints: list[str] = []
 
+        # A short round title right before a <dl> ("한국어능력시험 제105회")
+        # is that list's row — see ROUND_TITLE_RE.
+        self._dl_row = ""
+        # Tabs: role=tab texts (by id, by aria-controls, in order) name the
+        # role=tabpanel they show; an open panel's name is the group.
+        self._tab_stack: list[list] = []      # [tag, depth, parts, id, controls]
+        self._tab_by_id: dict[str, str] = {}
+        self._tab_by_controls: dict[str, str] = {}
+        self._tab_order: list[str] = []
+        self._panel_stack: list[list] = []    # [tag, depth, group before the panel]
+        self._panel_count = 0
+
         self._dt_depth = 0
         self._dt_parts: list[str] = []
         self._dd_depth = 0
@@ -396,6 +425,23 @@ class PageParser(HTMLParser):
                 self._popup_spans.append([offset, offset])
             self._popup_stack.append([tag, 1])
 
+        role = (attrs_dict.get("role") or "").lower()
+        if self._tab_stack and self._tab_stack[-1][0] == tag:
+            self._tab_stack[-1][1] += 1
+        elif role == "tab":
+            self._tab_stack.append([tag, 1, [], attrs_dict.get("id") or "", attrs_dict.get("aria-controls") or ""])
+        if self._panel_stack and self._panel_stack[-1][0] == tag:
+            self._panel_stack[-1][1] += 1
+        elif role == "tabpanel":
+            name = (attrs_dict.get("aria-label") or self._tab_by_id.get(attrs_dict.get("aria-labelledby") or "")
+                    or self._tab_by_controls.get(attrs_dict.get("id") or "")
+                    or (self._tab_order[self._panel_count] if self._panel_count < len(self._tab_order) else ""))
+            name = re.sub(r"\s+", " ", name).strip()
+            self._panel_count += 1
+            self._panel_stack.append([tag, 1, self.current_group])
+            if name and name != self.current_group:
+                self._set_group(name)
+
         if tag == "form":
             self._form_depth += 1
         if tag == "input" and (attrs_dict.get("type") or "").lower() == "password" and not self._in_chrome():
@@ -453,6 +499,12 @@ class PageParser(HTMLParser):
         else:
             if tag == "dl":
                 self._current_dt_label = None
+                tail = [ln.strip() for ln in "".join(self.chunks[-80:]).split("\n") if ln.strip()]
+                cand = re.sub(r"\s+", " ", tail[-1]) if tail else ""
+                self._dl_row = cand if (
+                    len(cand) <= ROUND_TITLE_MAX_CHARS and ROUND_TITLE_RE.search(cand)
+                    and not _dates.START_RE.search(cand) and cand != self.current_group
+                ) else ""
             elif tag == "dt":
                 self._dt_depth += 1
                 if self._dt_depth == 1:
@@ -499,8 +551,28 @@ class PageParser(HTMLParser):
                 _, _, parts = self._gtitle_stack.pop()
                 title = re.sub(r"\s+", " ", "".join(parts)).strip()
                 if 2 <= len(title) <= GROUP_TITLE_MAX_CHARS and title != self.current_group and not self._table_depth:
-                    self.current_group = title
-                    self._group_marks.append((len("".join(self.chunks)), title))
+                    if is_generic_schedule_title(title):
+                        self._add_group_hint(title)
+                    else:
+                        self._set_group(title)
+
+        if self._tab_stack and self._tab_stack[-1][0] == tag:
+            self._tab_stack[-1][1] -= 1
+            if self._tab_stack[-1][1] == 0:
+                _, _, parts, tid, controls = self._tab_stack.pop()
+                name = re.sub(r"\s+", " ", "".join(parts)).strip()
+                if name:
+                    self._tab_order.append(name)
+                    if tid:
+                        self._tab_by_id[tid] = name
+                    if controls:
+                        self._tab_by_controls[controls] = name
+        if self._panel_stack and self._panel_stack[-1][0] == tag:
+            self._panel_stack[-1][1] -= 1
+            if self._panel_stack[-1][1] == 0:
+                before = self._panel_stack.pop()[2]
+                if before != self.current_group:
+                    self._set_group(before)
 
         if self._popup_stack and self._popup_stack[-1][0] == tag:
             self._popup_stack[-1][1] -= 1
@@ -572,16 +644,19 @@ class PageParser(HTMLParser):
                         self.labeled_segments.append(
                             {
                                 "label": self._current_dt_label, "group": self.current_group, "text": text,
-                                "popup": bool(self._popup_stack),
+                                "popup": bool(self._popup_stack), "row": self._dl_row,
                             }
                         )
+            elif tag == "dl":
+                self._dl_row = ""
             elif tag in HEADING_TAGS and self._heading_depth > 0:
                 self._heading_depth -= 1
                 if self._heading_depth == 0:
                     heading_text = re.sub(r"\s+", " ", "".join(self._heading_parts)).strip()
-                    if heading_text and heading_text != self.current_group:
-                        self.current_group = heading_text
-                        self._group_marks.append((len("".join(self.chunks)), self.current_group))
+                    if heading_text and is_generic_schedule_title(heading_text):
+                        self._pending_heading_hints.append(heading_text)
+                    elif heading_text and heading_text != self.current_group:
+                        self._set_group(heading_text)
                     for hint in self._pending_heading_hints:
                         self._add_group_hint(hint)
                     self._pending_heading_hints = []
@@ -610,6 +685,8 @@ class PageParser(HTMLParser):
             self.main_text_chars += len("".join(data.split()))
         for entry in self._gtitle_stack:
             entry[2].append(data)
+        for entry in self._tab_stack:
+            entry[2].append(data)
         if self._badge_stack:
             for _, badge_parts in self._badge_stack:
                 badge_parts.append(data)
@@ -629,6 +706,10 @@ class PageParser(HTMLParser):
             self.chunks.append(data)
         if self._anchor_depth > 0:
             self._anchor_text_parts.append(data)
+
+    def _set_group(self, name: str) -> None:
+        self.current_group = name
+        self._group_marks.append((len("".join(self.chunks)), name))
 
     def _in_chrome(self) -> bool:
         return bool(self._chrome_stack or self._noise_stack or self._popup_stack)
@@ -697,7 +778,25 @@ class PageParser(HTMLParser):
                 in_popup = any(a <= offset < b for a, b in spans)
                 result.append((current_group, line, in_popup))
             offset += len(raw_line) + 1
-        return result
+        return _join_range_lines(result)
+
+
+RANGE_SEP_EDGE_RE = re.compile(r"^(?:~|∼|〜|～|부터)|(?:~|∼|〜|～|부터)$")
+
+
+def _join_range_lines(lines: list[tuple[str, str, bool]]) -> list[tuple[str, str, bool]]:
+    """"2026. 1. 13.(화) 10:00 ~" / "1. 19.(월) 18:00": a line ending (or the
+    next one starting) with a range separator is one range, so the two are
+    read as one line (same group and popup state only)."""
+    out: list[tuple[str, str, bool]] = []
+    for g, line, pop in lines:
+        if out and out[-1][0] == g and out[-1][2] == pop and (
+            RANGE_SEP_EDGE_RE.search(out[-1][1][-2:]) or RANGE_SEP_EDGE_RE.match(line)
+        ):
+            out[-1] = (g, out[-1][1] + " " + line, pop)
+        else:
+            out.append((g, line, pop))
+    return out
 
 
 def _span_int(v) -> int:
@@ -779,7 +878,7 @@ def extract_labeled_segment_events(segments: list[dict], spans_fn) -> list[dict]
         for sp in spans_fn(text):
             # label always comes from the dt here, never "" — no context needed.
             ev = {
-                "group": seg["group"], "label": label, "row": "",
+                "group": seg["group"], "label": label, "row": seg.get("row", ""),
                 "start": sp.start, "end": sp.end, "text": clip_text(text, sp.pos, sp.end_pos),
                 "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
             }
@@ -813,17 +912,33 @@ def labeled_segment_text_length(segments: list[dict]) -> int:
 
 
 def dedup_events(events: list[dict]) -> list[dict]:
-    """Keeps only the first occurrence of each (group, label, start, end)
-    combination — document order preserved."""
+    """Keeps only the first occurrence of each (group, row, label, start,
+    end) combination — document order preserved. Two rounds sharing a date
+    (토픽 IBT 제12회 and 말하기 제10회 both on 3.21) stay two events."""
     seen = set()
     out = []
     for ev in events:
-        key = (ev.get("group", ""), ev.get("label", ""), ev.get("start"), ev.get("end"))
+        key = (ev.get("group", ""), ev.get("row", ""), ev.get("label", ""), ev.get("start"), ev.get("end"))
         if key in seen:
             continue
         seen.add(key)
         out.append(ev)
     return out
+
+
+def mark_pairing_uncertain(events: list[dict]) -> None:
+    """pairing_uncertain=True on every labeled event whose (group, row,
+    label) repeats in separate places on the page — e.g. five 성적발표 and
+    two 시험일 under one group with no 회차: nothing says which goes
+    together, so the agent must not pair them up itself. Several dates in
+    one cell ("정기접수: … / 특별추가: …") share their text and don't count."""
+    texts: dict[tuple, set] = {}
+    for ev in events:
+        if ev.get("label"):
+            texts.setdefault((ev.get("group", ""), ev.get("row", ""), ev["label"]), set()).add(ev.get("text"))
+    for ev in events:
+        if ev.get("label") and len(texts[(ev.get("group", ""), ev.get("row", ""), ev["label"])]) > 1:
+            ev["pairing_uncertain"] = True
 
 
 def parse_date_loose(s: str) -> date | None:
@@ -1943,17 +2058,24 @@ def _last_round(events: list[dict], today: date) -> dict | None:
 
 
 def dedup_response_events(events: list[dict]) -> list[dict]:
-    """One event per (start, end, text): the one with label and row (then
-    label, then row) wins; first seen on a tie. Response only — 보관함
-    was already written from the full list."""
-    best: dict[tuple, dict] = {}
+    """Per (start, end, text): only the most informative events stay —
+    those with label and row (then label, then row); a bare copy of a
+    labeled date goes. Events that rank equally but differ in (row, label)
+    all stay: two rounds on the same day are two facts. Response only —
+    보관함 was already written from the full list."""
+    rank = lambda ev: (bool(ev.get("label")), bool(ev.get("row")))  # noqa: E731
+    top: dict[tuple, tuple] = {}
     for ev in events:
         key = (ev.get("start"), ev.get("end"), ev.get("text"))
-        rank = (bool(ev.get("label")), bool(ev.get("row")))
-        if key not in best or rank > (bool(best[key].get("label")), bool(best[key].get("row"))):
-            best[key] = ev
-    keep = {id(ev) for ev in best.values()}
-    return [ev for ev in events if id(ev) in keep]
+        top[key] = max(top.get(key, (False, False)), rank(ev))
+    out, seen = [], set()
+    for ev in events:
+        key = (ev.get("start"), ev.get("end"), ev.get("text"))
+        ident = key + (ev.get("row"), ev.get("label"))
+        if rank(ev) == top[key] and ident not in seen:
+            seen.add(ident)
+            out.append(ev)
+    return out
 
 
 # Same page asked again within RESPONSE_CACHE_S: the start url, or the
@@ -2196,6 +2318,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         _track_candidate_success(ex, final_host, exam_name, best["events"])
     complete = bool(best["complete"])
     events = best["events"]
+    mark_pairing_uncertain(events)
 
     # Saved to 보관함 only when the events are this exam's (or no exam_name
     # was given) — a page about a different exam never lands under this name.

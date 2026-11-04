@@ -172,7 +172,7 @@ paths:
                           description: Literal badge text or a "...type...=" link parameter (e.g. "exam_type=HSK_IBT") telling exam variants apart.
                         row:
                           type: string
-                          description: Table row title (회차, 자격명, 필기/실기 …); for JSON, a sibling value.
+                          description: Round/row title (회차, 자격명, 필기/실기 …) — a table's row or column title, or the title right before a dt/dd card; for JSON, a sibling value.
                         label:
                           type: string
                           description: >-
@@ -187,6 +187,13 @@ paths:
                         year_from_2digit: { type: boolean, description: 'A "YY.MM.DD" date accepted as 20YY (official site, within ±2 years).' }
                         year_from_context: { type: boolean, description: 'A year-less table cell ("4.4(토)") given the year the table states in its caption or title.' }
                         popup: { type: boolean, description: From a popup/notice layer — usually a one-round summary. }
+                        pairing_uncertain:
+                          type: boolean
+                          description: >-
+                            True when this group has the same row+label more
+                            than once in separate places (e.g. several 성적발표
+                            with no 회차): don't pair it with a 시험일 yourself —
+                            say the round is unclear or check the page.
                   total_events: { type: integer, description: Events on the chosen page before the 15 cap. }
                   links:
                     type: array

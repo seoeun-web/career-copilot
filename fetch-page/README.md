@@ -134,11 +134,13 @@ Start forms: `YYYY.MM.DD`, `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY. M. D.`,
 `YYYY년 M월 D일`, `YY.MM.DD` (official domain and within ±2 years only —
 otherwise not a date at all), `M월 D일` (year unknown). A range is a start,
 optional weekday/time (`(화) 10:00`, `오전 9시`), a separator (`~ ∼ 〜 ～ –
-—`, or ` - ` with spaces), and an end that may omit the year or the
+—`, ` - ` with spaces, or `부터` — `…부터 1. 19.(월) 18:00까지`), and an end that may omit the year or the
 year+month — inherited from the start; an inherited end before the start
 rolls to the next year (next month when only the day was given). Output
 `start`/`end` are ISO `YYYY-MM-DD` when the year is known, else the literal
-`M월 D일` with `year_known: false`. Weekday/time stay in `text`.
+`M월 D일` with `year_known: false`. Weekday/time stay in `text`; a same-day
+time range (`3. 21.(토) 09:00 ~ 12:00`) is one date. A range broken across
+lines at the separator (`… 10:00 ~` / `1. 19.(월) 18:00`) is read as one.
 
 **Table cells only**: `M.D` (`4.4(토)`, `3.3~9`, `2.13.(토)`) and `M월 D일`
 take the year the table states in its caption, the heading above it, or
@@ -156,14 +158,35 @@ the text right before it (`2026년 … 일정표`, `<2027년도 …>`) —
 - Row title: the leading non-date cells (`빅데이터 분석기사 제12회 필기`).
 - Key-value tables (`접수기간 | 2026.11.03 ~ 11.10`): the row title is the
   label. Transposed tables (labels down the first column, rounds across the
-  top): label = first column(s), row = top cell.
+  top): label = first column(s), row = the column's title cell(s) — two
+  title rows under a spanning corner join as `제105회 PBT`.
 - A table nested in another table's cell is its own table.
 - Labels outside tables: `이름 :` before a date, a dt/dd pair, or a
   schedule word written right before the date (`시험일2026-12-12`,
   `성적발표일 2026.11.11`) — never a sentence fragment.
+- A dl/dt/dd list right after a short round title (`<strong>한국어능력시험
+  제105회</strong><dl>…`) gets that title as its `row` — only when it names a
+  round/variant (`제N회`, `N차`, PBT/IBT/CBT, 국내/해외, `N월`, 상·하반기,
+  정기/수시/추가), is ≤40 chars and has no date.
 - `group`: nearest h1-h6, or a tab/card/box title (class `tit`, `title`,
-  `card-title`…, outside nav/menus, never a link). `group_hint`: badge text
-  or a `…type…=` link parameter (`exam_type=HSK_IBT`).
+  `card-title`…, outside nav/menus, never a link). A heading that only says
+  `… 일정 보기` / `… 일정 조회` (a link to the schedule) is a `group_hint`, not
+  the group; a table caption saying `… 일정 보기/안내/확인/조회` or `시험일정`
+  never labels its dates. `group_hint`: badge text or a `…type…=` link
+  parameter (`exam_type=HSK_IBT`).
+- Tabs: a `role=tabpanel`'s name — `aria-label`, the tab its
+  `aria-labelledby` points to, the tab whose `aria-controls` is its id, else
+  the n-th `role=tab` — is the `group` inside it; hidden panels are read
+  too. Headless clicks each `role=tab` (≤8, ≤6 s, never a real link) and
+  appends any panel that only appeared on click.
+- Duplicates are dropped by (group, row, label, start, end), so two rounds
+  on the same day both stay. `pairing_uncertain: true` marks labeled events
+  whose (group, row, label) repeats in separate places — nothing on the page
+  says which 시험일 goes with which 성적발표.
+
+Fixtures: `tests/fixtures/topik_main.html` (rendered topik.go.kr cards),
+`transposed_table.html`, `tab_panels.html`, `range_formats.html` —
+`python3 tests/test_structures.py`.
 
 ## E. Formats (`documents.py`)
 
