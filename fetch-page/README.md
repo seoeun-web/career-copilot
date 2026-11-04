@@ -113,6 +113,20 @@ where the next succeeds.
    시행일/시험기간, or a label that is the exam itself (필기시험, 실기시험,
    정기시험) unless it's about 접수 or results. Registration labels:
    접수/원서/신청 (신청마감일 included).
+5. **다음 회차 미공고**: the exam matched but every exam-day date is past
+   (a later 성적 발표 doesn't count). Up to 2 same-site 공지/notice/
+   시행계획/연간일정/일정 안내 links are then read within the crawl
+   budget: future dates there for this exam are added to `events` (with
+   `notice_url`); otherwise the response has `status: "다음 회차 미공고"`,
+   `last_round: {"name", "date"}` and the board as `notice_url`, instead
+   of `complete`. Not a 실패 사례; counts as a 공식 후보 success.
+6. **Response dedup**: one event per (start, end, text), the one with
+   label and row kept (보관함 still gets every labeled event).
+
+**Response cache**: the same url — or a url that was the previous
+answer's `final_url` or in its `visited` — asked again within 10 minutes
+with the same exam_name/source_type returns that answer at once with
+`cached: true` (`"retry": true` bypasses it). In-process, per server.
 
 ## C. Dates (`dates.py`)
 
@@ -319,9 +333,10 @@ type="실패 사례"` lists them; `sites_yaml_후보: true` marks resolved ones.
 `{"success": true, "상태": "읽음"|"로그인 필요"|"읽을 수 없음", "source",
 "fetchedAt", "events": [...≤15], "total_events", "verified_official",
 "official_score"/"official_signals" (non-allowlisted start site),
-"method", "complete", "exam_matched" (with exam_name), "final_url" (when
+"method", "complete" (or "status": "다음 회차 미공고" + "last_round"),
+"notice_url", "cached", "exam_matched" (with exam_name), "final_url" (when
 not `url`), "learned_from" (when the learned route won), "visited":
-[{"url", "score"}…≤8], "links" (only when not complete: ≤8 schedule-related
+[{"url", "score"}…≤10], "links" (only when not complete and no events: ≤8 schedule-related
 links, `[ ]` → `「 」`), "message"}`. Events: `group`, `group_hint`, `row`,
 `label`, `start`, `end`, `text` (≤ ~120 chars around the date), `context`
 (only when no label), `year_known`, `year_from_2digit`,

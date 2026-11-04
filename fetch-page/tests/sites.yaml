@@ -6,6 +6,8 @@
 #   upcoming_exam: an exam-day-labeled event dated today or later
 #   registration:  a registration-labeled (접수/원서…) event
 #   exam_matched:  the events were filtered to this exam_name (default true)
+#   upcoming_or_unannounced: passes on status "다음 회차 미공고" (with
+#                  last_round) or an upcoming exam-day event
 #   unavailable:   the site currently has nothing readable; passes only if
 #                  fetch-page says 읽을 수 없음 instead of returning dates
 # A site whose real schedule genuinely has no upcoming date (e.g. next
@@ -75,3 +77,9 @@ sites:
     url: https://www.q-net.or.kr/
     exam_name: 국가기술자격
     expect: {upcoming_exam: true, registration: true}
+  - name: TOPCIT
+    url: https://www.topcit.or.kr/
+    exam_name: TOPCIT
+    # 2026-11-04: the 26회 (2026-10-10) was the year's last round; 2027
+    # isn't announced yet.
+    expect: {upcoming_or_unannounced: true, registration: true}

@@ -89,12 +89,16 @@ def judge(result: dict, expect: dict, today: str) -> tuple[bool, str]:
     reasons = []
     if expect.get("exam_matched", True) and result.get("exam_matched") is False:
         reasons.append("exam_name 불일치")
+    has_upcoming = lambda: any(  # noqa: E731
+        "exam" in label_kind(ev.get("label")) and re.match(r"\d{4}-", ev.get("end") or "") and ev["end"] >= today
+        for ev in events
+    )
+    if expect.get("upcoming_or_unannounced"):
+        unannounced = result.get("status") == "다음 회차 미공고" and bool((result.get("last_round") or {}).get("date"))
+        if not (unannounced or has_upcoming()):
+            reasons.append("다음 회차 미공고도 아니고 다가오는 시험일도 없음")
     if expect.get("upcoming_exam"):
-        ok = any(
-            "exam" in label_kind(ev.get("label")) and re.match(r"\d{4}-", ev.get("end") or "") and ev["end"] >= today
-            for ev in events
-        )
-        if not ok:
+        if not has_upcoming():
             reasons.append("다가오는 시험일 없음")
     if expect.get("registration"):
         if not any("registration" in label_kind(ev.get("label")) for ev in events):

@@ -122,6 +122,32 @@ paths:
                       later AND a registration-labeled date, for the right
                       exam. False: best partial result — tell the user it may
                       be incomplete, and see `links`.
+                  status:
+                    type: string
+                    enum: ["다음 회차 미공고"]
+                    description: >-
+                      Replaces `complete`: the exam matched but every
+                      exam-day date is past and no next round was found on
+                      the site's 공지/일정 boards. Tell the user the next
+                      round isn't announced yet; see last_round/notice_url.
+                  last_round:
+                    type: object
+                    description: With status — the latest past round.
+                    properties:
+                      name: { type: string }
+                      date: { type: string, description: YYYY-MM-DD exam day. }
+                  notice_url:
+                    type: string
+                    description: >-
+                      The 공지/일정 board checked for the next round — where
+                      its future dates came from, or (with status) where to
+                      watch for the announcement.
+                  cached:
+                    type: boolean
+                    description: >-
+                      True when this is the answer from a call within the
+                      last 10 minutes for the same page (url, final_url or a
+                      visited url) and exam_name.
                   exam_matched:
                     type: boolean
                     description: >-
@@ -132,8 +158,8 @@ paths:
                     type: array
                     maxItems: 15
                     description: >-
-                      Up to 15, upcoming (KST) first; total_events is the
-                      full count. Footer/terms/posting-date noise is already
+                      Up to 15, upcoming (KST) first, one per (start, end,
+                      text); total_events is the full count. Footer/terms/posting-date noise is already
                       removed.
                     items:
                       type: object
@@ -166,7 +192,7 @@ paths:
                     type: array
                     maxItems: 8
                     description: >-
-                      Only when complete is false: up to 8 schedule-related
+                      Only when complete is false and no events were found: up to 8 schedule-related
                       same-site links seen while exploring, best first. In
                       `text`, [ ] are replaced with 「 」 (safe as a markdown
                       link label).
@@ -177,7 +203,7 @@ paths:
                         url: { type: string }
                   visited:
                     type: array
-                    maxItems: 8
+                    maxItems: 10
                     description: Every page read during exploration, in order, with its score (the highest one was returned).
                     items:
                       type: object

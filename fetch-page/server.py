@@ -1562,6 +1562,8 @@ CONTINUE_MAX_PAGES = MAX_PAGES
 CONTINUE_MIN_REMAINING_S = 15
 CONTINUE_MIN_LINK_SCORE = 6
 HEADLESS_MIN_REMAINING_S = 10
+# 다음 회차 미공고: board links checked for the next round's schedule.
+NOTICE_WORDS = ("공지", "notice", "시행계획", "연간일정", "일정 안내", "일정안내")
 
 
 class _Explorer:
@@ -1895,6 +1897,29 @@ class _Explorer:
                 continue  # a login wall on one followed link doesn't stop the others
         return None
 
+    def notice_links(self, limit: int = 2) -> list[str]:
+        """Same-site 공지/게시판-ish links seen on any visited page, not yet
+        visited: best score_link first, then first seen."""
+        base = derive_base_domain(urllib.parse.urlsplit(self.start_url).hostname or "")
+        found: dict[str, int] = {}
+        for p in self.pages:
+            src = p.get("link_page") or p.get("page")
+            for link in getattr(src, "links", [])[:300]:
+                text = re.sub(r"\s+", " ", link.get("text") or "").strip()
+                href = (link.get("href") or "").strip()
+                if not href or href.lower().startswith(("javascript:", "mailto:", "tel:", "#")):
+                    continue
+                u = normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(
+                    urllib.parse.urljoin(p.get("link_base") or p["final_url"], href))[0]))
+                parts = urllib.parse.urlsplit(u)
+                hay = (text + " " + u).lower()
+                if (u in self.visited_urls or u in found or parts.scheme != "https"
+                        or derive_base_domain(parts.hostname or "") != base
+                        or not any(w in hay for w in NOTICE_WORDS)):
+                    continue
+                found[u] = score_link(text, u, self.tokens)
+        return sorted(found, key=lambda u: -found[u])[:limit]  # stable: ties keep first-seen order
+
     def response_links(self, exclude: str | None) -> list[dict]:
         ranked = sorted(self.candidates.items(), key=lambda kv: -kv[1]["score"])
         out = []
@@ -1905,6 +1930,66 @@ class _Explorer:
             if len(out) >= MAX_LINKS:
                 break
         return out
+
+
+def _last_round(events: list[dict], today: date) -> dict | None:
+    """The latest exam-day-labeled round, when every exam-day date is
+    past (= 다음 회차 미공고); None if any is today or later, or none."""
+    exam_days = [(d, ev) for ev in events if "exam" in _label_kind(ev.get("label", "")) and (d := _event_date(ev))]
+    if not exam_days or any(d >= today for d, _ in exam_days):
+        return None
+    d, ev = max(exam_days, key=lambda x: x[0])
+    return {"name": ev.get("row") or ev.get("group") or ev.get("label"), "date": d.isoformat()}
+
+
+def dedup_response_events(events: list[dict]) -> list[dict]:
+    """One event per (start, end, text): the one with label and row (then
+    label, then row) wins; first seen on a tie. Response only — 보관함
+    was already written from the full list."""
+    best: dict[tuple, dict] = {}
+    for ev in events:
+        key = (ev.get("start"), ev.get("end"), ev.get("text"))
+        rank = (bool(ev.get("label")), bool(ev.get("row")))
+        if key not in best or rank > (bool(best[key].get("label")), bool(best[key].get("row"))):
+            best[key] = ev
+    keep = {id(ev) for ev in best.values()}
+    return [ev for ev in events if id(ev) in keep]
+
+
+# Same page asked again within RESPONSE_CACHE_S: the start url, or the
+# previous answer's final_url / a visited url, with the same exam_name and
+# source_type. shortcut: in-process dict, per worker — move to the DB if
+# several server processes must share it.
+RESPONSE_CACHE_S = 600
+_response_cache: dict[tuple, tuple[float, dict]] = {}
+_response_cache_lock = threading.Lock()
+
+
+def _cache_key(url: str, exam_name, source_type) -> tuple:
+    name = exam_name.strip() if isinstance(exam_name, str) else ""
+    return normalize_url(url.strip()), name, source_type
+
+
+def _cached_response(url, exam_name, source_type) -> dict | None:
+    if not isinstance(url, str) or not url.strip():
+        return None
+    with _response_cache_lock:
+        hit = _response_cache.get(_cache_key(url, exam_name, source_type))
+    if hit is None or time.monotonic() - hit[0] > RESPONSE_CACHE_S:
+        return None
+    return {**json.loads(json.dumps(hit[1])), "cached": True}
+
+
+def _store_response(url, exam_name, source_type, result: dict) -> None:
+    if not result.get("success") or not isinstance(url, str):
+        return
+    now = time.monotonic()
+    urls = {url, result.get("final_url")} | {v["url"] for v in result.get("visited", [])}
+    with _response_cache_lock:
+        for k in [k for k, (t, _) in _response_cache.items() if now - t > RESPONSE_CACHE_S]:
+            del _response_cache[k]
+        for u in filter(None, urls):
+            _response_cache[_cache_key(u, exam_name, source_type)] = (now, result)
 
 
 # Event keys dropped entirely when empty, instead of being sent as "".
@@ -1954,11 +2039,14 @@ def fetch_page(url, source_type: str | None = None, exam_name: str | None = None
                search_rank: int | None = None, retry: bool = False) -> dict:
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
     a failure isn't counted again; a full success still resolves it."""
+    if not retry and (hit := _cached_response(url, exam_name, source_type)) is not None:
+        return hit
     _call_approved.domains = _approved_domains()
     try:
         result = _fetch_page(url, source_type, exam_name, search_rank)
         _record_outcome(url, exam_name, result, retry)
-        return result
+        _store_response(url, exam_name, source_type, result)
+        return json.loads(json.dumps(result))  # the cache keeps its own copy
     finally:
         _call_deadline.at = None
         _call_approved.domains = None
@@ -1993,6 +2081,8 @@ def _failure_cause(result: dict) -> str | None:
     if status == "읽음":
         if result.get("exam_matched") is False:
             return "exam_matched=false"
+        if result.get("status") == "다음 회차 미공고":
+            return None  # the site is fine; the next round just isn't out yet
         if result.get("complete") is False:
             return "complete=false"
     return None
@@ -2081,10 +2171,10 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         except Exception:
             logger.exception("시험 complete 상태 저장 실패")
 
-    visited = [
-        {"url": p.get("final_url") or p["url"], "score": p.get("score", 0)}
-        for p in ex.pages[:MAX_PAGES]
-    ]
+    def visited_list() -> list[dict]:
+        return [{"url": p.get("final_url") or p["url"], "score": p.get("score", 0)} for p in ex.pages[:MAX_PAGES + 2]]
+
+    visited = visited_list()
     best = ex.best_page()
     if best is None:
         start_rec = ex.pages[0] if ex.pages else {}
@@ -2114,16 +2204,42 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         _maybe_learn(exam_name, source_type, verified, final_url, best["method"], complete, ex.learned_state)
     record_status(complete, final_url)
 
-    capped_events, total_events = prioritize_events(events, today, MAX_EVENTS)
+    # 다음 회차 미공고: every exam day of this exam is past. Check up to 2
+    # 공지/게시판 links for the next round while the crawl budget lasts.
+    last_round = _last_round(events, today) if best["exam_matched"] and not complete else None
+    notice_url, next_events = None, []
+    if last_round:
+        for u in ex.notice_links():
+            if ex.remaining() <= 5:
+                break
+            notice_url = notice_url or u
+            rec = ex.visit(u)
+            if rec and "hard_terminal" not in rec and rec.get("exam_matched"):
+                found = [ev for ev in rec["events"] if (d := _event_date(ev)) and d >= today]
+                if found:
+                    _decorate_and_cache(found, rec["final_url"], source_type, exam_name, save=False)
+                    next_events += found
+                    notice_url = rec["final_url"]
+        visited = visited_list()
+
+    shown = dedup_response_events(events + next_events)
+    capped_events, total_events = prioritize_events(shown, today, MAX_EVENTS)
     result = _result(
         "읽음", url, "",
         events=capped_events, total_events=total_events,
-        links=[] if complete else ex.response_links(final_url),
         verified_official=ex.verified_value(final_host),
     )
     add_official(result)
     result["method"] = best["method"]
-    result["complete"] = complete
+    if last_round and not next_events:
+        result["status"] = "다음 회차 미공고"
+        result["last_round"] = last_round
+        if notice_url:
+            result["notice_url"] = notice_url
+    else:
+        result["complete"] = complete
+        if next_events:
+            result["notice_url"] = notice_url
     if exam_name:
         result["exam_matched"] = best["exam_matched"]
     if final_url != url and final_url != start_url:
@@ -2133,6 +2249,11 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     result["visited"] = visited
     if not best["exam_matched"]:
         result["message"] = f"'{exam_name}'에 해당하는 일정을 찾지 못해 페이지 전체 일정을 반환합니다"
+    elif result.get("status"):
+        result["message"] = (f"마지막 회차({last_round['name']}, {last_round['date']})가 지났고 "
+                             "다음 회차 일정은 아직 공고되지 않았습니다")
+    elif next_events:
+        result["message"] = "지난 회차 일정과 함께, 공지 게시판에서 찾은 다음 회차 일정을 반환합니다"
     elif not complete:
         result["message"] = "다가오는 시험일과 접수 일정이 함께 있는 페이지를 찾지 못해, 찾은 것 중 가장 나은 결과를 반환합니다"
     return result
