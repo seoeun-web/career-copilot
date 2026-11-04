@@ -181,6 +181,29 @@ titles, root to leaf) or a direct `page_url`.
   return `record_id` in its response, by design, so it can be passed back
   to `action: "update"`).
 
+## Links in memo / note body
+
+`[이름](URL)` (http/https) in a 일정 `memo` or a 노트 body is saved as a
+Notion rich_text link; reading a memo back (`list_record`, `memo_mode:
+"append"`) turns links into `[이름](URL)` again so they survive edits. The
+일정 DB's 출처링크 column is a Notion **url** property, so `source:
+"[이름](URL)"` stores just the URL there. Tests: `tests/test_links.py`.
+
+## 8080 첫 화면 — `/home` (not in the Dify schema)
+
+For the local demo page only (CORS: `http://localhost:8080`,
+`http://127.0.0.1:8080`; the POSTs also reject any other `Origin`):
+
+- `GET /home` → `{success, home, refresh_left, refresh_limit, interests:
+  {auto, pinned, blocked, effective}}` — `home` is `tools/data/home.json`
+  (404 + `success: false` until it is first built).
+- `POST /home/interests` `{"action": "pin"|"unpin"|"block"|"unblock",
+  "name"}` → edits `tools/data/interests.json`.
+- `POST /home/refresh` → runs `../home/home.py build` now; 3 a KST day
+  (an attempt counts), one at a time. Tests: `tests/test_home_endpoints.py`.
+
+See `../home/README.md` for what goes into home.json.
+
 ## Register as a Dify custom tool
 
 Import `openapi.yaml` as a custom tool schema in Dify, and set

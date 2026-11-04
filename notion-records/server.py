@@ -13,11 +13,14 @@ registered as a Dify custom tool via openapi.yaml in this directory.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import logging
 import os
 import re
+import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -222,6 +225,52 @@ def rich_text_from(text: str) -> list[dict]:
     return [{"type": "text", "text": {"content": c}} for c in chunk_text(text, RICH_TEXT_CHUNK_SIZE)]
 
 
+# [이름](URL), http/https only; the label may hold one level of [...] ("[[토익] 후기](url)").
+MD_LINK_RE = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\((https?://[^\s)]+)\)")
+
+
+def link_segments(text: str) -> list[tuple[str, str | None]]:
+    """Splits text into (content, url-or-None) runs at each [이름](URL)."""
+    out, pos = [], 0
+    for m in MD_LINK_RE.finditer(text):
+        if m.start() > pos:
+            out.append((text[pos : m.start()], None))
+        out.append((m.group(1), m.group(2)))
+        pos = m.end()
+    if pos < len(text) or not out:
+        out.append((text[pos:], None))
+    return out
+
+
+def rich_text_with_links(text: str, annotations: dict | None = None) -> list[dict]:
+    """Like rich_text_from, but each [이름](URL) becomes a linked run."""
+    result = []
+    for content, url in link_segments(text):
+        for chunk in chunk_text(content, RICH_TEXT_CHUNK_SIZE):
+            run = {"type": "text", "text": {"content": chunk, **({"link": {"url": url}} if url else {})}}
+            if annotations is not None:
+                run["annotations"] = dict(annotations)
+            result.append(run)
+    return result
+
+
+def rich_text_to_md(rich: list[dict]) -> str:
+    """Plain text with linked runs written back as [이름](URL), so a memo
+    read, appended to and saved again keeps its links."""
+    out = []
+    for t in rich or []:
+        text = t.get("plain_text", "")
+        href = t.get("href") or ((t.get("text") or {}).get("link") or {}).get("url")
+        out.append(f"[{text}]({href})" if href and href != text and re.match(r"https?://", href) else text)
+    return "".join(out)
+
+
+def source_url(source: str) -> str:
+    """출처링크 is a Notion url property (no link text): "[이름](URL)" -> URL."""
+    m = MD_LINK_RE.fullmatch(source.strip())
+    return m.group(2) if m else source
+
+
 def parse_inline_rich_text(text: str) -> list[dict]:
     raw_segments: list[tuple[str, bool]] = []
     pos = 0
@@ -235,10 +284,7 @@ def parse_inline_rich_text(text: str) -> list[dict]:
 
     result = []
     for content, bold in raw_segments:
-        for chunk in chunk_text(content, RICH_TEXT_CHUNK_SIZE):
-            ann = dict(DEFAULT_ANNOTATIONS)
-            ann["bold"] = bold
-            result.append({"type": "text", "text": {"content": chunk}, "annotations": ann})
+        result += rich_text_with_links(content, {**DEFAULT_ANNOTATIONS, "bold": bold})
     return result or [{"type": "text", "text": {"content": ""}, "annotations": dict(DEFAULT_ANNOTATIONS)}]
 
 
@@ -524,7 +570,7 @@ def build_schedule_properties(
         SCHEDULE_PROP_CATEGORY: {"select": {"name": category}},
     }
     if memo:
-        props[SCHEDULE_PROP_MEMO] = {"rich_text": rich_text_from(memo)}
+        props[SCHEDULE_PROP_MEMO] = {"rich_text": rich_text_with_links(memo)}
     if source:
         props[SCHEDULE_PROP_SOURCE] = {"url": source}
     if cache_key:
@@ -569,7 +615,7 @@ def save_schedule_create(
     if source is not None and not isinstance(source, str):
         return save_fail("source 값이 올바르지 않습니다")
     if source is not None:
-        source = strip_wrapping(source, angle_brackets=True)
+        source = source_url(strip_wrapping(source, angle_brackets=True))
     if cache_key is not None and not isinstance(cache_key, str):
         return save_fail("cache_key 값이 올바르지 않습니다")
 
@@ -675,7 +721,7 @@ def update_schedule(
         return save_fail("해당 일정을 찾을 수 없음 (이미 삭제됨)")
 
     props = page.get("properties", {})
-    before_memo = "".join(t.get("plain_text", "") for t in props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", []))
+    before_memo = rich_text_to_md(props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", []))
     before = {
         "title": extract_title(page),
         "memo": before_memo,
@@ -693,7 +739,7 @@ def update_schedule(
 
     if has_memo:
         combined = f"{before_memo}\n{memo}" if (memo_mode == "append" and before_memo) else memo
-        patch_props[SCHEDULE_PROP_MEMO] = {"rich_text": rich_text_from(combined)}
+        patch_props[SCHEDULE_PROP_MEMO] = {"rich_text": rich_text_with_links(combined)}
         after["memo"] = combined
 
     if has_cache_key:
@@ -826,7 +872,7 @@ def list_schedule(token: str, db_id: str) -> dict:
                 "d_day": d_day,
                 "title": bracket_safe(extract_title(page)),
                 "category": (props.get(SCHEDULE_PROP_CATEGORY, {}).get("select") or {}).get("name"),
-                "memo": "".join(t.get("plain_text", "") for t in props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", [])),
+                "memo": rich_text_to_md(props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", [])),
                 "source": props.get(SCHEDULE_PROP_SOURCE, {}).get("url"),
                 "cache_key": plain_rich_text(props, SCHEDULE_PROP_CACHE_KEY),
                 "page_url": page.get("url"),
@@ -1339,6 +1385,77 @@ def list_record(data: dict) -> dict:
 REPORTS_DIR = os.environ.get(
     "REPORTS_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "reports"))
 REPORT_CORS_ORIGINS = {"http://localhost:8080", "http://127.0.0.1:8080"}
+
+# --- 8080 첫 화면 (tools/home/home.py writes data/home.json) ------------------
+# Read-only GET /home plus two POSTs for the page itself; not part of the
+# Dify tool schema (openapi.yaml). POSTs need an allowed Origin.
+_home_spec = importlib.util.spec_from_file_location(
+    "home_dashboard", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "home", "home.py"))
+home_mod = importlib.util.module_from_spec(_home_spec)
+_home_spec.loader.exec_module(home_mod)
+HOME_REFRESH_LIMIT = 3
+HOME_REFRESH_TIMEOUT_S = 240
+_home_refresh_lock = threading.Lock()
+
+
+def _home_refresh_path() -> str:
+    return os.path.join(home_mod.DATA_DIR, "home_refresh.json")
+
+
+def home_refresh_left() -> int:
+    try:
+        with open(_home_refresh_path(), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    used = st.get("count", 0) if st.get("date") == datetime.now(KST).date().isoformat() else 0
+    return max(0, HOME_REFRESH_LIMIT - int(used))
+
+
+def home_payload() -> tuple[int, dict]:
+    interests = home_mod.load_interests()
+    base = {"refresh_left": home_refresh_left(), "refresh_limit": HOME_REFRESH_LIMIT,
+            "interests": {**interests, "effective": home_mod.effective_interests(interests)}}
+    try:
+        with open(home_mod.HOME_PATH, encoding="utf-8") as f:
+            home = json.load(f)
+    except FileNotFoundError:
+        return 404, {"success": False, "message": "아직 생성된 대시보드가 없습니다", **base}
+    except (OSError, ValueError):
+        return 500, {"success": False, "message": "대시보드 파일을 읽지 못했습니다", **base}
+    return 200, {"success": True, "home": home, **base}
+
+
+def home_set_interest(data: dict) -> tuple[int, dict]:
+    try:
+        d = home_mod.apply_interest_action(home_mod.load_interests(), data.get("action"), data.get("name"))
+    except ValueError as e:
+        return 400, {"success": False, "message": str(e)}
+    home_mod.save_interests(d)
+    return 200, {"success": True, "interests": {**d, "effective": home_mod.effective_interests(d)}}
+
+
+def home_refresh() -> tuple[int, dict]:
+    """Runs `home.py build` (at most HOME_REFRESH_LIMIT a KST day, one at a time)."""
+    if not _home_refresh_lock.acquire(blocking=False):
+        return 409, {"success": False, "message": "이미 새로고침 중입니다"}
+    try:
+        if home_refresh_left() <= 0:
+            return 429, {"success": False, "message": f"새로고침은 하루 {HOME_REFRESH_LIMIT}회까지입니다"}
+        today = datetime.now(KST).date().isoformat()
+        used = HOME_REFRESH_LIMIT - home_refresh_left()
+        home_mod.write_600(_home_refresh_path(), {"date": today, "count": used + 1})  # an attempt counts
+        try:
+            proc = subprocess.run([sys.executable, home_mod.__file__, "build"], capture_output=True, text=True,
+                                  timeout=HOME_REFRESH_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return 504, {"success": False, "message": "대시보드 생성 시간이 초과됐습니다"}
+        if proc.returncode != 0:
+            logger.warning("home build failed: %s", proc.stderr[-500:])
+            return 500, {"success": False, "message": "대시보드를 만들지 못했습니다"}
+        return home_payload()
+    finally:
+        _home_refresh_lock.release()
 REPORT_DATE_RE = re.compile(r"^/reports/(\d{4}-\d{2}-\d{2})$")
 
 
@@ -1383,7 +1500,8 @@ class RecordHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin in REPORT_CORS_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Access-Control-Allow-Methods", "GET")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Vary", "Origin")
 
     def _send_report_json(self, status: int, payload: dict) -> None:
@@ -1400,6 +1518,9 @@ class RecordHandler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
         if path == "/reports":
             self._send_report_json(200, list_reports())
+            return
+        if path == "/home":
+            self._send_report_json(*home_payload())
             return
         m = REPORT_DATE_RE.match(path)
         if m:
@@ -1438,7 +1559,25 @@ class RecordHandler(BaseHTTPRequestHandler):
             return None, "요청 본문 형식이 올바르지 않습니다"
         return data, None
 
+    def _home_post(self, path: str) -> None:
+        # Only the 8080 page may change interests or spend a refresh.
+        if self.headers.get("Origin") not in REPORT_CORS_ORIGINS:
+            self._send_report_json(403, {"success": False, "message": "허용되지 않은 출처입니다"})
+            return
+        if path == "/home/refresh":
+            self._send_report_json(*home_refresh())
+            return
+        data, err = self._read_json_body()
+        if err:
+            self._send_report_json(400, {"success": False, "message": err})
+            return
+        self._send_report_json(*home_set_interest(data))
+
     def do_POST(self) -> None:
+        path = urllib.parse.urlsplit(self.path).path.rstrip("/")
+        if path in ("/home/interests", "/home/refresh"):
+            self._home_post(path)
+            return
         if self.path == "/save_record":
             data, err = self._read_json_body()
             if err:

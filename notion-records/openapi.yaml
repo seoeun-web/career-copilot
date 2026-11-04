@@ -73,7 +73,9 @@ paths:
                     명시적으로 원할 때만 true로 보내세요.
                 memo:
                   type: string
-                  description: 일정 메모.
+                  description: >-
+                    일정 메모. 안의 [이름](URL)(http/https)은 Notion에서 클릭되는
+                    링크로 저장되고, list_record에서는 다시 [이름](URL)로 돌려줍니다.
                 memo_mode:
                   type: string
                   enum: ["replace", "append"]
@@ -81,7 +83,8 @@ paths:
                 source:
                   type: string
                   description: >-
-                    일정 출처링크. 앞뒤 공백과 꺾쇠(< >)는 자동으로 제거됩니다;
+                    일정 출처링크. "[이름](URL)"로 보내면 URL만 저장됩니다(출처링크
+                    칸은 Notion URL 속성). 앞뒤 공백과 꺾쇠(< >)는 자동으로 제거됩니다;
                     http(s) URL이 아니어도 텍스트 그대로 저장됩니다. date를
                     수정하는 action="update" 요청에서는 반드시 "사용자 직접
                     입력(공식 확인 안 됨)" 값으로 함께 보내야 합니다.
