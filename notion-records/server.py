@@ -25,9 +25,11 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
-# ../schedule_cache_store.py — the shared local SQLite 보관함 store. This
-# tool only reads it (list_record type="보관함"); it has no write path to
-# it at all (see that module's docstring and fetch-page/server.py).
+# ../schedule_cache_store.py — the shared local SQLite store for both 보관함
+# and 변경 알림. This tool only reads either (list_record type="보관함"/
+# "변경 알림", plus marking 변경 알림 rows read); it has no write path to
+# either at all (see that module's docstring, fetch-page/server.py, and
+# ../schedule-watch/watch.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
 
@@ -44,14 +46,6 @@ SCHEDULE_PROP_MEMO = "메모"
 SCHEDULE_PROP_SOURCE = "출처링크"
 SCHEDULE_PROP_CACHE_KEY = "보관함 키"
 DATE_CHANGE_REQUIRED_SOURCE = "사용자 직접 입력(공식 확인 안 됨)"
-
-CHANGELOG_PROP_TITLE = "제목"
-CHANGELOG_PROP_ROW = "회차"
-CHANGELOG_PROP_LABEL = "항목"
-CHANGELOG_PROP_OLD_DATE = "이전날짜"
-CHANGELOG_PROP_NEW_DATE = "새날짜"
-CHANGELOG_PROP_OCCURRED = "발생일시"
-CHANGELOG_PROP_READ = "읽음"
 
 KST = ZoneInfo("Asia/Seoul")
 WEEKDAY_KO = ["월", "화", "수", "목", "금", "토", "일"]
@@ -109,13 +103,6 @@ def get_notes_root_page_id() -> str:
     if not root_page_id:
         raise ConfigError("NOTES_ROOT_PAGE_ID environment variable is not set")
     return root_page_id
-
-
-def get_change_log_db_id() -> str:
-    db_id = os.environ.get("CHANGE_LOG_PAGE_ID")
-    if not db_id:
-        raise ConfigError("CHANGE_LOG_PAGE_ID environment variable is not set")
-    return db_id
 
 
 # --- low-level Notion client -------------------------------------------------
@@ -186,6 +173,24 @@ def extract_page_id_from_url(url: str | None) -> str | None:
         return None
     hexid = m.group(1).lower()
     return f"{hexid[0:8]}-{hexid[8:12]}-{hexid[12:16]}-{hexid[16:20]}-{hexid[20:32]}"
+
+
+def bracket_safe(text):
+    """[ ] -> 「 」 in titles this tool returns, so a model putting them in
+    a markdown link label ("[[토익] 정리](url)") doesn't break the link.
+    Only applied to output; see same_title for matching input back."""
+    if not isinstance(text, str):
+        return text
+    return text.replace("[", "「").replace("]", "」")
+
+
+def same_title(a, b) -> bool:
+    """Title equality that treats 「 」 and [ ] as the same, so a title
+    returned through bracket_safe still matches when passed back (e.g. as
+    a page_path element)."""
+    if not isinstance(a, str) or not isinstance(b, str):
+        return a == b
+    return bracket_safe(a) == bracket_safe(b)
 
 
 def extract_title(page: dict) -> str:
@@ -471,6 +476,44 @@ def get_schedule_select_options(schema: dict) -> list[str]:
     return [o["name"] for o in prop.get("select", {}).get("options", [])]
 
 
+MAX_CATEGORY_LENGTH = 20
+
+
+def normalize_category(name: str) -> str:
+    """Matching key for a 구분 name: all whitespace removed, case folded. Two names with the same key are
+    the same option as far as a user is concerned ("모의고사" / "모의 고사",
+    "TOEIC" / "toeic"), so allow_new_category reuses the existing option
+    instead of creating a near-duplicate next to it."""
+    return re.sub(r"\s+", "", name).casefold()
+
+
+def resolve_category(category, allowed: list[str], allow_new: bool) -> tuple[str | None, dict | None]:
+    """Returns (resolved_name, None) or (None, failure_dict).
+
+    allow_new=False (the default) keeps the old behaviour: only a name
+    already in the database's select options is accepted. allow_new=True
+    lets a genuinely new name through — trimmed, length-capped, and only
+    after confirming it isn't just a whitespace/case variant of an option
+    that already exists (which is reused instead)."""
+    if not isinstance(category, str) or not category.strip():
+        return None, save_fail("category 값이 올바르지 않습니다")
+    category = category.strip()
+
+    by_key = {normalize_category(a): a for a in allowed}
+    existing = by_key.get(normalize_category(category))
+    if existing is not None:
+        return existing, None
+
+    if not allow_new:
+        fail = save_fail(f"허용되지 않는 구분 (가능한 값: {', '.join(allowed)})")
+        fail["allowed_categories"] = allowed
+        return None, fail
+
+    if len(category) > MAX_CATEGORY_LENGTH:
+        return None, save_fail(f"구분 이름은 {MAX_CATEGORY_LENGTH}자 이내여야 합니다")
+    return category, None
+
+
 def build_schedule_properties(
     title: str, start: str, end: str | None, category: str, memo: str | None, source: str | None,
     cache_key: str | None = None,
@@ -509,15 +552,18 @@ def find_existing_schedule_row(
     return None
 
 
-def save_schedule_create(token: str, db_id: str, title, date_value, category, memo, source, cache_key=None) -> dict:
+def save_schedule_create(
+    token: str, db_id: str, title, date_value, category, memo, source,
+    cache_key=None, allow_new_category=False,
+) -> dict:
     if not isinstance(title, str) or not title.strip():
         return save_fail("title 값이 올바르지 않습니다")
     try:
         start, end = normalize_date_input(date_value)
     except ValueError as e:
         return save_fail(str(e))
-    if not isinstance(category, str) or not category.strip():
-        return save_fail("category 값이 올바르지 않습니다")
+    if not isinstance(allow_new_category, bool):
+        return save_fail("allow_new_category 값이 올바르지 않습니다 (true 또는 false)")
     if memo is not None and not isinstance(memo, str):
         return save_fail("memo 값이 올바르지 않습니다")
     if source is not None and not isinstance(source, str):
@@ -538,8 +584,13 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
         logger.error("schema error: %s", e)
         return save_fail("서버 설정 오류")
 
-    if category not in allowed:
-        return save_fail(f"허용되지 않는 구분 (가능한 값: {', '.join(allowed)})")
+    # A brand-new option is created by Notion itself when a select value is
+    # set by a name the property doesn't have yet — resolve_category only
+    # decides whether that is allowed to happen at all.
+    category, fail = resolve_category(category, allowed, allow_new_category)
+    if fail is not None:
+        return fail
+    created_category = category not in allowed
 
     try:
         existing = find_existing_schedule_row(token, db_id, title, start, end, cache_key)
@@ -567,7 +618,11 @@ def save_schedule_create(token: str, db_id: str, title, date_value, category, me
         return save_fail(str(e))
 
     logger.info("schedule record created")
-    return {"success": True, "page_url": result.get("url", "")}
+    response = {"success": True, "page_url": result.get("url", ""), "category": category}
+    if created_category:
+        response["category_created"] = True
+        response["message"] = f"'{category}' 구분을 새로 만들어 저장했습니다"
+    return response
 
 
 def update_schedule(
@@ -616,6 +671,8 @@ def update_schedule(
     parent = page.get("parent", {})
     if parent.get("type") != "database_id" or normalize_id(parent.get("database_id")) != normalize_id(db_id):
         return save_fail("해당 일정을 찾을 수 없음")
+    if page.get("archived") or page.get("in_trash"):
+        return save_fail("해당 일정을 찾을 수 없음 (이미 삭제됨)")
 
     props = page.get("properties", {})
     before_memo = "".join(t.get("plain_text", "") for t in props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", []))
@@ -658,6 +715,68 @@ def update_schedule(
 
     logger.info("schedule record updated")
     return {"success": True, "record_id": record_id, "page_url": result.get("url", ""), "before": before, "after": after}
+
+
+def delete_schedule(token: str, db_id: str, record_id) -> dict:
+    """action="delete": archives (Notion's own soft-delete) a 일정 row.
+    Only ever touches a page that really is a row of RECORDS_DB_ID — a
+    page id from anywhere else gets the same "찾을 수 없음" answer as a
+    nonexistent one, so this can't be pointed at an arbitrary Notion page.
+
+    If the row carries a 보관함 키, that property is cleared first: the
+    link is cut, but the 보관함 (local SQLite) entry it pointed at is left
+    completely untouched — 보관함 is this tool's read-only source of
+    scraped official dates (see schedule_cache_store.py), not a mirror of
+    what the user chose to keep in Notion."""
+    if not isinstance(record_id, str) or not record_id.strip():
+        return save_fail("record_id 값이 올바르지 않습니다")
+
+    try:
+        page = notion_request(token, "GET", f"/pages/{record_id}")
+    except PermissionError:
+        return save_fail("해당 일정을 찾을 수 없음")
+    except RuntimeError as e:
+        return save_fail(str(e))
+
+    parent = page.get("parent", {})
+    if parent.get("type") != "database_id" or normalize_id(parent.get("database_id")) != normalize_id(db_id):
+        return save_fail("해당 일정을 찾을 수 없음")
+    if page.get("archived") or page.get("in_trash"):
+        return save_fail("해당 일정을 찾을 수 없음 (이미 삭제됨)")
+
+    props = page.get("properties", {})
+    title = extract_title(page)
+    date_prop = props.get(SCHEDULE_PROP_DATE, {}).get("date") or {}
+    start, end = date_prop.get("start"), date_prop.get("end")
+    cache_key = plain_rich_text(props, SCHEDULE_PROP_CACHE_KEY)
+
+    if cache_key:
+        try:
+            notion_request(
+                token, "PATCH", f"/pages/{record_id}",
+                {"properties": {SCHEDULE_PROP_CACHE_KEY: {"rich_text": []}}},
+            )
+        except (PermissionError, RuntimeError) as e:
+            logger.warning("보관함 키 해제 실패, 삭제는 계속 진행: %s", e)
+
+    try:
+        notion_request(token, "PATCH", f"/pages/{record_id}", {"archived": True})
+    except PermissionError:
+        return save_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return save_fail(str(e))
+
+    logger.info("schedule record archived")
+    result = {
+        "success": True,
+        "record_id": record_id,
+        "deleted": {"title": title, "date": {"start": start, **({"end": end} if end else {})}},
+        "message": f"'{title}' 일정을 삭제했습니다. Notion 휴지통에서 30일 안에 복구 가능합니다.",
+    }
+    if cache_key:
+        result["cache_key_unlinked"] = cache_key
+        result["message"] += " (보관함 연결은 해제됐고, 보관함 데이터는 그대로 남아 있습니다.)"
+    return result
 
 
 def compute_weekday_and_dday(start: str | None, today) -> tuple[str | None, str | None]:
@@ -705,7 +824,7 @@ def list_schedule(token: str, db_id: str) -> dict:
                 "date": {"start": start, **({"end": end} if end else {})},
                 "weekday": weekday,
                 "d_day": d_day,
-                "title": extract_title(page),
+                "title": bracket_safe(extract_title(page)),
                 "category": (props.get(SCHEDULE_PROP_CATEGORY, {}).get("select") or {}).get("name"),
                 "memo": "".join(t.get("plain_text", "") for t in props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", [])),
                 "source": props.get(SCHEDULE_PROP_SOURCE, {}).get("url"),
@@ -720,13 +839,35 @@ def list_schedule(token: str, db_id: str) -> dict:
     return result
 
 
-# --- schedule cache (보관함) -------------------------------------------------
+def list_categories(token: str, db_id: str) -> dict:
+    """The 구분 select's current options — what save_record type="일정"
+    accepts without allow_new_category=true."""
+    try:
+        schema = fetch_schedule_schema(token, db_id)
+        options = get_schedule_select_options(schema)
+    except PermissionError:
+        return list_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return list_fail(str(e))
+    except ConfigError as e:
+        logger.error("schema error: %s", e)
+        return list_fail("서버 설정 오류")
+
+    result = {"success": True, "총건수": len(options), "categories": options}
+    if not options:
+        result["message"] = "등록된 구분 없음"
+    return result
+
+
+# --- schedule cache (보관함) / change log (변경 알림) ------------------------
 #
-# Read-only here — the local SQLite store (schedule_cache_store.py) is
-# written only by fetch-page (auto-save on a verified official event with
-# a label) and schedule-watch (change detection), both through the same
-# upsert_cache_entry function. There is no save path for this store
-# exposed to the model.
+# Both read-only here — the local SQLite store (schedule_cache_store.py) is
+# written only by fetch-page (보관함 auto-save on a verified official event
+# with a label) and schedule-watch (보관함 change detection, plus every
+# 변경 알림 row), both through that module's own functions. There is no
+# save path for either store exposed to the model — "mark read" below is
+# the only write this tool ever makes to them, and only to 변경 알림's own
+# `read` flag.
 
 
 def plain_rich_text(props: dict, prop_name: str) -> str:
@@ -738,20 +879,67 @@ def list_cache(exam_name) -> dict:
         return list_fail("exam_name 값이 올바르지 않습니다")
 
     db_rows = cache_store.list_cache_entries(exam_name)
+    status_by_exam = {st["exam_name"]: st for st in cache_store.list_exam_status()}
     rows = [
         {
             "exam_name": r["exam_name"],
             "group": r["group"],
+            "group_hint": r["group_hint"],
             "row": r["row"],
             "label": r["label"],
             "date": {"start": r["start"], **({"end": r["end"]} if r["end"] else {})},
+            "year_known": r["year_known"],
             "text": r["text"],
             "source": r["source"],
             "last_checked": r["last_checked"],
             "status": r["status"],
+            "complete": (status_by_exam.get(r["exam_name"]) or {}).get("complete"),
         }
         for r in db_rows
     ]
+    # Per exam: did fetch-page's last check find a complete schedule page?
+    # null = never checked since this flag existed.
+    exams = sorted({r["exam_name"] for r in db_rows})
+    exam_status = [
+        {
+            "exam_name": name,
+            "complete": (status_by_exam.get(name) or {}).get("complete"),
+            "final_url": (status_by_exam.get(name) or {}).get("final_url"),
+            "checked_at": (status_by_exam.get(name) or {}).get("checked_at"),
+        }
+        for name in exams
+    ]
+
+    result = {"success": True, "총건수": len(rows), "exam_status": exam_status, "rows": rows}
+    if not rows:
+        result["message"] = "저장된 기록 없음"
+    return result
+
+
+def list_change_log(mark_read: bool) -> dict:
+    """Unread 변경 알림 rows, newest first — same request/response shape as
+    the old Notion-backed version (minus page_url, which no longer applies
+    now that these aren't Notion pages), so the Dify schema/prompt built
+    against it doesn't need to change. mark_read marks every row *this
+    call returned* as read, same as before."""
+    db_rows = cache_store.list_unread_change_log()
+    rows = [
+        {
+            "title": bracket_safe(r["title"]),
+            "row": r["row"],
+            "label": r["label"],
+            "old_date": r["old_text"] or "",
+            "new_date": r["new_text"] or "",
+            "occurred_at": r["occurred_at"],
+        }
+        for r in db_rows
+    ]
+
+    if mark_read and db_rows:
+        try:
+            cache_store.mark_change_log_read([r["id"] for r in db_rows])
+        except Exception:
+            logger.warning("failed to mark change-log entries as read")
 
     result = {"success": True, "총건수": len(rows), "rows": rows}
     if not rows:
@@ -759,46 +947,22 @@ def list_cache(exam_name) -> dict:
     return result
 
 
-def list_change_log(token: str, db_id: str, mark_read: bool) -> dict:
-    try:
-        raw_rows = paginate(
-            token,
-            "POST",
-            f"/databases/{db_id}/query",
-            {
-                "filter": {"property": CHANGELOG_PROP_READ, "checkbox": {"equals": False}},
-                "sorts": [{"property": CHANGELOG_PROP_OCCURRED, "direction": "descending"}],
-            },
-        )
-    except PermissionError:
-        return list_fail("접근 권한이 없습니다")
-    except RuntimeError as e:
-        return list_fail(str(e))
-
-    rows = []
-    for page in raw_rows:
-        props = page.get("properties", {})
-        rows.append(
-            {
-                "title": extract_title(page),
-                "row": plain_rich_text(props, CHANGELOG_PROP_ROW),
-                "label": plain_rich_text(props, CHANGELOG_PROP_LABEL),
-                "old_date": plain_rich_text(props, CHANGELOG_PROP_OLD_DATE),
-                "new_date": plain_rich_text(props, CHANGELOG_PROP_NEW_DATE),
-                "occurred_at": (props.get(CHANGELOG_PROP_OCCURRED, {}).get("date") or {}).get("start"),
-                "page_url": page.get("url"),
-            }
-        )
-
-    if mark_read:
-        for page in raw_rows:
-            try:
-                notion_request(
-                    token, "PATCH", f"/pages/{page['id']}", {"properties": {CHANGELOG_PROP_READ: {"checkbox": True}}}
-                )
-            except (PermissionError, RuntimeError):
-                logger.warning("failed to mark a change-log entry as read")
-
+def list_learned_routes_response() -> dict:
+    """Every 학습된 경로 row — fetch-page's own shortcut table, keyed by
+    exam_name (see schedule_cache_store's own docstring for why exam_name
+    and not domain). Read-only here, no save path: fetch-page/schedule-watch
+    are the only writers."""
+    db_rows = cache_store.list_learned_routes()
+    rows = [
+        {
+            "exam_name": r["exam_name"],
+            "url": r["url"],
+            "method": r["method"],
+            "last_success": r["last_success"],
+            "fail_count": r["fail_count"],
+        }
+        for r in db_rows
+    ]
     result = {"success": True, "총건수": len(rows), "rows": rows}
     if not rows:
         result["message"] = "저장된 기록 없음"
@@ -826,7 +990,7 @@ def resolve_page_path(token: str, root_page_id: str, path: list[str], create_mis
     current_id = root_page_id
     for level, name in enumerate(path):
         children = list_child_pages(token, current_id)
-        matches = [c for c in children if c.get("child_page", {}).get("title") == name]
+        matches = [c for c in children if same_title(c.get("child_page", {}).get("title"), name)]
         if len(matches) == 1:
             current_id = matches[0]["id"]
             continue
@@ -836,7 +1000,7 @@ def resolve_page_path(token: str, root_page_id: str, path: list[str], create_mis
                 "level": level,
                 "name": name,
                 "candidates": [
-                    {"title": m.get("child_page", {}).get("title"), "page_url": fallback_page_url(m["id"])}
+                    {"title": bracket_safe(m.get("child_page", {}).get("title")), "page_url": fallback_page_url(m["id"])}
                     for m in matches
                 ],
             }
@@ -959,8 +1123,8 @@ def list_notes(token: str) -> dict:
 
         rows.append(
             {
-                "title": extract_title(page),
-                "parent_page": parent_title,
+                "title": bracket_safe(extract_title(page)),
+                "parent_page": bracket_safe(parent_title),
                 "created_time": page.get("created_time"),
                 "page_url": page.get("url"),
             }
@@ -1003,7 +1167,8 @@ def list_pages(token: str, root_page_id: str, page_path) -> dict:
         return list_fail(str(e))
 
     rows = [
-        {"title": c.get("child_page", {}).get("title"), "page_url": fallback_page_url(c["id"])} for c in children
+        {"title": bracket_safe(c.get("child_page", {}).get("title")), "page_url": fallback_page_url(c["id"])}
+        for c in children
     ]
     result = {"success": True, "총건수": len(rows), "rows": rows}
     if not rows:
@@ -1036,6 +1201,7 @@ def save_record(data: dict) -> dict:
                 memo=data.get("memo"),
                 source=data.get("source"),
                 cache_key=data.get("cache_key"),
+                allow_new_category=data.get("allow_new_category", False),
             )
         if action == "update":
             return update_schedule(
@@ -1049,7 +1215,9 @@ def save_record(data: dict) -> dict:
                 source=data.get("source"),
                 cache_key=data.get("cache_key"),
             )
-        return save_fail("action 값이 올바르지 않습니다 (create 또는 update)")
+        if action == "delete":
+            return delete_schedule(token, db_id, record_id=data.get("record_id"))
+        return save_fail("action 값이 올바르지 않습니다 (create, update 또는 delete)")
 
     if rtype == "노트":
         try:
@@ -1076,14 +1244,9 @@ def save_record(data: dict) -> dict:
 def list_record(data: dict) -> dict:
     rtype = data.get("type")
 
-    try:
-        token = get_notion_token()
-    except ConfigError as e:
-        logger.error("configuration error: %s", e)
-        return list_fail("서버 설정 오류")
-
     if rtype == "일정":
         try:
+            token = get_notion_token()
             db_id = get_records_db_id()
         except ConfigError as e:
             logger.error("configuration error: %s", e)
@@ -1091,28 +1254,41 @@ def list_record(data: dict) -> dict:
         return list_schedule(token, db_id)
 
     if rtype == "노트":
+        try:
+            token = get_notion_token()
+        except ConfigError as e:
+            logger.error("configuration error: %s", e)
+            return list_fail("서버 설정 오류")
         return list_notes(token)
 
     if rtype == "페이지":
         try:
+            token = get_notion_token()
             root_page_id = get_notes_root_page_id()
         except ConfigError as e:
             logger.error("configuration error: %s", e)
             return list_fail("서버 설정 오류")
         return list_pages(token, root_page_id, data.get("page_path"))
 
+    if rtype == "구분":
+        try:
+            token = get_notion_token()
+            db_id = get_records_db_id()
+        except ConfigError as e:
+            logger.error("configuration error: %s", e)
+            return list_fail("서버 설정 오류")
+        return list_categories(token, db_id)
+
     if rtype == "보관함":
         return list_cache(data.get("exam_name"))
 
     if rtype == "변경 알림":
-        try:
-            db_id = get_change_log_db_id()
-        except ConfigError as e:
-            logger.error("configuration error: %s", e)
-            return list_fail("서버 설정 오류")
-        return list_change_log(token, db_id, bool(data.get("mark_read", False)))
+        return list_change_log(bool(data.get("mark_read", False)))
 
-    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지, 보관함, 변경 알림)")
+    if rtype == "학습 경로":
+        return list_learned_routes_response()
+
+    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지, 구분, 보관함, 변경 알림, 학습 경로)")
 
 
 # --- HTTP server --------------------------------------------------------

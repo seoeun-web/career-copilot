@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Standalone HTTP tool server exposing POST /search.
 
-Wraps the NAVER API HUB (Naver Cloud Platform) search API. Only
-kind="web" (the webkr / web-document search endpoint) is implemented for
-now; KIND_ENDPOINTS is structured so adding another kind (news, blog,
-...) later is a one-line change.
+Wraps the NAVER API HUB (Naver Cloud Platform) search API. kind="web"
+(webkr) returns raw results; kind="news" and kind="blog" each fetch a
+wider raw page from Naver and filter it server-side on their own terms
+(see filter_news_items / filter_blog_items).
 
 Run with `--serve`; listens on PORT (default 8789). Intended to be
 registered as a Dify custom tool via openapi.yaml in this directory.
@@ -22,6 +22,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,6 +41,21 @@ NEWS_RAW_DISPLAY = 50
 NEWS_MAX_RESULTS = 15
 NEWS_DEFAULT_DAYS = 30
 NEWS_TITLE_SIMILARITY_THRESHOLD = 0.85
+
+# kind="blog" always fetches this many from Naver, drops anything older
+# than BLOG_DEFAULT_DAYS, and returns at most BLOG_MAX_RESULTS — see
+# filter_blog_items. Ordered by relevance (sim), not date: a 공부법/후기
+# post stays useful for years, so recency is the wrong primary sort here.
+BLOG_RAW_DISPLAY = 50
+BLOG_MAX_RESULTS = 15
+BLOG_DEFAULT_DAYS = 1825  # 5 years
+SUMMARY_MAX_CHARS = 80
+
+# `queries` (multi-query mode): up to this many phrasings, searched in
+# parallel and merged — see naver_multi_search.
+MAX_QUERIES = 3
+MULTI_MAX_RESULTS = 15
+WEB_MULTI_RAW_DISPLAY = 30
 # Naver's own entertainment/sports aggregator subdomains (e.g.
 # m.entertain.naver.com, sports.news.naver.com) — not real news outlets.
 EXCLUDED_NEWS_DOMAIN_RE = re.compile(r"(?:^|\.)(entertain|sports)\.")
@@ -66,21 +82,36 @@ def clean_text(s: str) -> str:
     return html.unescape(TAG_RE.sub("", s or "")).strip()
 
 
+def bracket_safe(s: str) -> str:
+    """[ ] -> 「 」 in a result title: "[토익 독학] 955점" as a markdown
+    link label ("[[토익 독학] 955점](url)") would otherwise end the label
+    at the first "]" and break the link."""
+    return s.replace("[", "「").replace("]", "」")
+
+
+def truncate_summary(s: str) -> str:
+    """Caps a cleaned 요약/description at SUMMARY_MAX_CHARS, marking a cut
+    with "…" so it's clear text was dropped — Naver's own description
+    field often runs well past what's useful for a search-result list."""
+    if len(s) <= SUMMARY_MAX_CHARS:
+        return s
+    return s[:SUMMARY_MAX_CHARS].rstrip() + "…"
+
+
 def _fail(reason: str) -> dict:
     return {"success": False, "message": f"검색 실패: {reason}"}
 
 
-def build_result_item(kind: str, item: dict) -> dict:
+def build_result_item(item: dict) -> dict:
+    """kind="web" result shape. blog and news each build their own (with
+    작성일/발행일) inside their filter pipelines."""
     link = item.get("link", "")
-    result = {
-        "제목": clean_text(item.get("title", "")),
+    return {
+        "제목": bracket_safe(clean_text(item.get("title", ""))),
         "링크": link,
-        "요약": clean_text(item.get("description", "")),
+        "요약": truncate_summary(clean_text(item.get("description", ""))),
         "도메인": urllib.parse.urlsplit(link).hostname or "",
     }
-    if kind == "blog":
-        result["작성일"] = item.get("postdate", "")
-    return result
 
 
 # --- kind="news" filtering pipeline ---------------------------------------
@@ -133,9 +164,9 @@ def filter_news_items(raw_items: list[dict], query: str, days: int) -> list[dict
 
         candidates.append(
             {
-                "제목": title,
+                "제목": bracket_safe(title),
                 "링크": link,
-                "요약": summary,
+                "요약": truncate_summary(summary),
                 "도메인": urllib.parse.urlsplit(link).hostname or "",
                 "발행일": pub_date.isoformat(),
                 "언론사링크": source_link,
@@ -153,6 +184,48 @@ def filter_news_items(raw_items: list[dict], query: str, days: int) -> list[dict
         seen_dedup_keys.add(key)
         kept.append(c)
 
+    return kept
+
+
+# --- kind="blog" filtering pipeline ---------------------------------------
+
+
+def parse_post_date(s: str):
+    """Naver's blog `postdate` is a bare YYYYMMDD string (no timezone, no
+    separators). Returns a date, or None if it isn't that shape."""
+    s = (s or "").strip()
+    if not re.fullmatch(r"\d{8}", s):
+        return None
+    try:
+        return datetime.strptime(s, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def filter_blog_items(raw_items: list[dict], days: int) -> list[dict]:
+    """Keeps posts written within the last `days`, in the order
+    exactly as Naver returned it (sort=sim — relevance), and normalizes
+    작성일 to YYYY-MM-DD. A post whose postdate can't be parsed is dropped
+    rather than guessed at: the whole point of the window is that the
+    caller can trust 작성일."""
+    today = datetime.now(KST).date()
+    cutoff = today - timedelta(days=days)
+
+    kept = []
+    for item in raw_items:
+        post_date = parse_post_date(item.get("postdate", ""))
+        if post_date is None or not (cutoff <= post_date <= today):
+            continue
+        link = item.get("link", "")
+        kept.append(
+            {
+                "제목": bracket_safe(clean_text(item.get("title", ""))),
+                "링크": link,
+                "요약": truncate_summary(clean_text(item.get("description", ""))),
+                "도메인": urllib.parse.urlsplit(link).hostname or "",
+                "작성일": post_date.isoformat(),
+            }
+        )
     return kept
 
 
@@ -184,8 +257,34 @@ def call_naver_api(client_id: str, client_secret: str, endpoint: str, query: str
         return None, f"연결 실패: {e.reason}"
 
 
-def naver_search(query, kind="web", display=DEFAULT_DISPLAY, sort=None, days=NEWS_DEFAULT_DAYS) -> dict:
-    if not isinstance(query, str) or not query.strip():
+def normalize_queries(queries) -> tuple[list[str] | None, str | None]:
+    """`queries` → (deduplicated, stripped list, None) or (None, error)."""
+    if not isinstance(queries, list) or not queries:
+        return None, f"queries 값이 올바르지 않습니다 (문자열 1~{MAX_QUERIES}개 배열)"
+    out = []
+    for q in queries:
+        if not isinstance(q, str) or not q.strip():
+            return None, "queries 안에 빈 값이나 문자열이 아닌 값이 있습니다"
+        if q.strip() not in out:
+            out.append(q.strip())
+    if len(out) > MAX_QUERIES:
+        return None, f"queries는 최대 {MAX_QUERIES}개입니다"
+    return out, None
+
+
+def naver_search(query=None, kind="web", display=DEFAULT_DISPLAY, sort=None, days=None, queries=None) -> dict:
+    """`sort` and `days` default per-kind, never globally: news is
+    sort=date / 30 days, blog is sort=sim / 1825 days (5 years). They used
+    to share one signature default, which quietly gave blog the news
+    window.
+
+    `queries` (1-3 phrasings) switches to naver_multi_search; `query` is
+    then ignored. With only `query`, behaviour is exactly as before."""
+    if queries is not None:
+        queries, qerr = normalize_queries(queries)
+        if qerr:
+            return _fail(qerr)
+    elif not isinstance(query, str) or not query.strip():
         return _fail("query 값이 올바르지 않습니다")
 
     endpoint = KIND_ENDPOINTS.get(kind)
@@ -198,12 +297,44 @@ def naver_search(query, kind="web", display=DEFAULT_DISPLAY, sort=None, days=NEW
         logger.error("configuration error: %s", e)
         return _fail("서버 설정 오류")
 
-    if kind == "news":
+    if kind in ("news", "blog"):
         if sort is not None and sort not in ("date", "sim"):
             return _fail("sort 값이 올바르지 않습니다 (date 또는 sim)")
-        sort = sort or "date"
+        sort = sort or ("date" if kind == "news" else "sim")
+        if days is None:
+            days = NEWS_DEFAULT_DAYS if kind == "news" else BLOG_DEFAULT_DAYS
         if not isinstance(days, int) or isinstance(days, bool) or days < 1:
             return _fail("days 값이 올바르지 않습니다 (1 이상의 정수)")
+
+    if queries is not None:
+        return naver_multi_search(queries, kind, sort, days, client_id, client_secret)
+
+    if kind == "blog":
+        data, err = call_naver_api(client_id, client_secret, endpoint, query, BLOG_RAW_DISPLAY, sort=sort)
+        if err:
+            return _fail(err)
+
+        raw_items = data.get("items", [])
+        filtered = filter_blog_items(raw_items, days)
+        results = filtered[:BLOG_MAX_RESULTS]
+
+        logger.info(
+            "naver blog search completed (raw=%d filtered=%d returned=%d)",
+            len(raw_items), len(filtered), len(results),
+        )
+        return {
+            "success": True,
+            "query": query,
+            "kind": kind,
+            "sort": sort,
+            "days": days,
+            "원본건수": len(raw_items),
+            "필터후건수": len(filtered),
+            "총건수": len(results),
+            "results": results,
+        }
+
+    if kind == "news":
 
         data, err = call_naver_api(client_id, client_secret, endpoint, query, NEWS_RAW_DISPLAY, sort=sort)
         if err:
@@ -222,6 +353,7 @@ def naver_search(query, kind="web", display=DEFAULT_DISPLAY, sort=None, days=NEW
             "query": query,
             "kind": kind,
             "sort": sort,
+            "days": days,
             "원본건수": len(raw_items),
             "필터후건수": len(filtered),
             "총건수": len(results),
@@ -235,10 +367,117 @@ def naver_search(query, kind="web", display=DEFAULT_DISPLAY, sort=None, days=NEW
     if err:
         return _fail(err)
 
-    results = [build_result_item(kind, item) for item in data.get("items", [])]
+    results = [build_result_item(item) for item in data.get("items", [])]
 
     logger.info("naver search completed (kind=%s, results=%d)", kind, len(results))
     return {"success": True, "query": query, "kind": kind, "총건수": len(results), "results": results}
+
+
+def _search_one(client_id: str, client_secret: str, kind: str, query: str, sort, days) -> dict:
+    """One query of a multi-query search, filtered by that kind's own
+    existing rules (news relevance uses this query's own keywords).
+    Returns {"query", "raw", "filtered", "error"}."""
+    endpoint = KIND_ENDPOINTS[kind]
+    if kind == "web":
+        data, err = call_naver_api(client_id, client_secret, endpoint, query, WEB_MULTI_RAW_DISPLAY)
+    else:
+        raw_display = BLOG_RAW_DISPLAY if kind == "blog" else NEWS_RAW_DISPLAY
+        data, err = call_naver_api(client_id, client_secret, endpoint, query, raw_display, sort=sort)
+    if err:
+        return {"query": query, "raw": 0, "filtered": [], "error": err}
+    raw_items = data.get("items", [])
+    if kind == "blog":
+        filtered = filter_blog_items(raw_items, days)
+    elif kind == "news":
+        filtered = filter_news_items(raw_items, query, days)
+    else:
+        filtered = [build_result_item(item) for item in raw_items]
+    return {"query": query, "raw": len(raw_items), "filtered": filtered, "error": None}
+
+
+def naver_multi_search(queries: list[str], kind: str, sort, days, client_id: str, client_secret: str) -> dict:
+    """Searches each phrasing in parallel, filters each with the kind's
+    usual rules, merges by link (news: 언론사링크) and drops near-duplicate
+    news titles. Order: hits found by more queries first; ties by best
+    rank in any query (blog/web — Naver's own relevance order) or newest
+    발행일 (news). Each result gets matched_query (every query that found
+    it, in request order)."""
+    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+        per_query = list(pool.map(lambda q: _search_one(client_id, client_secret, kind, q, sort, days), queries))
+
+    if all(r["error"] for r in per_query):
+        return _fail(per_query[0]["error"])
+
+    merged: dict[str, dict] = {}
+    for qi, r in enumerate(per_query):
+        for rank, item in enumerate(r["filtered"]):
+            key = item.get("언론사링크") or item["링크"]
+            entry = merged.get(key)
+            if entry is None:
+                merged[key] = {"item": dict(item), "matched": [r["query"]], "best_rank": rank, "first_q": qi}
+            else:
+                if r["query"] not in entry["matched"]:
+                    entry["matched"].append(r["query"])
+                entry["best_rank"] = min(entry["best_rank"], rank)
+
+    entries = list(merged.values())
+    if kind == "news":
+        entries.sort(key=lambda e: (-len(e["matched"]), _neg_date(e["item"].get("발행일")), e["best_rank"]))
+        deduped = []
+        for e in entries:
+            dup = next((d for d in deduped if titles_are_near_duplicates(d["item"]["제목"], e["item"]["제목"])), None)
+            if dup is None:
+                deduped.append(e)
+            else:
+                for q in e["matched"]:
+                    if q not in dup["matched"]:
+                        dup["matched"].append(q)
+        entries = deduped
+    else:
+        entries.sort(key=lambda e: (-len(e["matched"]), e["best_rank"], e["first_q"]))
+
+    results = []
+    for e in entries[:MULTI_MAX_RESULTS]:
+        item = e["item"]
+        item["matched_query"] = [q for q in queries if q in e["matched"]]
+        results.append(item)
+
+    per_query_report = []
+    for r in per_query:
+        row = {
+            "query": r["query"],
+            "원본건수": r["raw"],
+            "필터후건수": len(r["filtered"]),
+            "반환건수": sum(1 for it in results if r["query"] in it["matched_query"]),
+        }
+        if r["error"]:
+            row["오류"] = r["error"]
+        per_query_report.append(row)
+
+    logger.info(
+        "naver multi search completed (kind=%s queries=%d merged=%d returned=%d)",
+        kind, len(queries), len(entries), len(results),
+    )
+    response = {
+        "success": True,
+        "queries": queries,
+        "kind": kind,
+        "검색어별": per_query_report,
+        "합친후건수": len(entries),
+        "총건수": len(results),
+        "results": results,
+    }
+    if kind in ("news", "blog"):
+        response["sort"] = sort
+        response["days"] = days
+    return response
+
+
+def _neg_date(iso: str | None) -> int:
+    """Sort key: newest first (missing dates last)."""
+    if not iso:
+        return 0
+    return -int(iso.replace("-", ""))
 
 
 class SearchHandler(BaseHTTPRequestHandler):
@@ -275,7 +514,8 @@ class SearchHandler(BaseHTTPRequestHandler):
                 kind=data.get("kind", "web"),
                 display=data.get("display", DEFAULT_DISPLAY),
                 sort=data.get("sort"),
-                days=data.get("days", NEWS_DEFAULT_DAYS),
+                days=data.get("days"),
+                queries=data.get("queries"),
             ),
         )
 

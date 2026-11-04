@@ -2,17 +2,17 @@ openapi: 3.1.0
 info:
   title: Notion Records Tool
   description: >-
-    Saves and lists Notion records: "일정" (schedule rows in a database)
-    and "노트" (notes nested under a root page, located by path) can be
-    saved; "보관함" (a local, server-only cache of externally-sourced
-    schedule facts, keyed by 시험명+회차+항목) and "변경 알림" (unread
-    change notifications from the daily schedule-watch check) are
-    read-only here — 보관함 is written only by the fetch-page tool (on a
-    verified official page) and the schedule-watch job, never by this
-    tool or by the model. The model never supplies a Notion page/database
-    ID directly for creation; record_id/page_id values returned by
-    list_record may be passed back for updates.
-  version: 4.1.0
+    Saves/lists Notion records: "일정" (schedule rows) and "노트" (nested
+    pages) can be saved via save_record. "보관함" (externally-sourced
+    schedule facts, keyed by 시험명+회차+항목), "변경 알림" (unread daily
+    change-check notifications), and "학습 경로" (fetch-page's exam_name ->
+    lightest-known-method shortcut table) are read-only here, in the same
+    local SQLite store — never written by this tool or the model.
+    record_id/page_id from list_record may be passed back for updates.
+    Titles in list_record output have [ ] replaced with 「 」 (safe as a
+    markdown link label); passing such a title back (e.g. in page_path)
+    still matches the original.
+  version: 4.6.0
 servers:
   - url: http://host.docker.internal:8788
     description: notion-records server.py --serve, reachable from Dify's Docker containers.
@@ -20,7 +20,7 @@ paths:
   /save_record:
     post:
       operationId: save_record
-      summary: Save or update a 일정 (schedule) row, or save a 노트 (note) page
+      summary: Save, update or delete a 일정 (schedule) row, or save a 노트 (note) page
       requestBody:
         required: true
         content:
@@ -34,8 +34,14 @@ paths:
                   enum: ["일정", "노트"]
                 action:
                   type: string
-                  enum: ["create", "update"]
-                  description: 일정 only. Defaults to "create".
+                  enum: ["create", "update", "delete"]
+                  description: >-
+                    일정 only. Defaults to "create". "delete"는 record_id만
+                    필요하며 Notion 페이지를 보관(휴지통) 처리합니다 — 30일
+                    안에 Notion 휴지통에서 복구 가능. 일정 DB 소속이 아니거나
+                    이미 삭제된 페이지면 "저장 실패: 해당 일정을 찾을 수
+                    없음". 보관함 키가 연결돼 있으면 연결만 끊고 보관함
+                    데이터는 그대로 둡니다. 삭제 전 사용자 확인을 받으세요.
                 title:
                   type: string
                   description: 일정 제목, or 노트 title (required when mode="new").
@@ -48,7 +54,19 @@ paths:
                     제거됩니다.
                 category:
                   type: string
-                  description: 일정 구분. Must be one of the database's current select options.
+                  description: >-
+                    일정 구분. 기본적으로 DB의 현재 선택지 중 하나여야 하며
+                    (list_record type="구분"으로 확인), 아니면 실패 응답의
+                    allowed_categories에 가능한 값 목록이 담깁니다. 앞뒤
+                    공백·대소문자·공백 차이만 있는 이름은 기존 선택지로
+                    맞춰 저장됩니다.
+                allow_new_category:
+                  type: boolean
+                  description: >-
+                    일정 action="create" 전용. 기본 false. true면 category가
+                    기존 선택지에 없을 때 Notion에 새 선택지를 만들어
+                    저장합니다(앞뒤 공백 제거, 20자 이내). 사용자가 새 구분을
+                    명시적으로 원할 때만 true로 보내세요.
                 memo:
                   type: string
                   description: 일정 메모.
@@ -65,7 +83,7 @@ paths:
                     입력(공식 확인 안 됨)" 값으로 함께 보내야 합니다.
                 record_id:
                   type: string
-                  description: action="update" 필수. list_record로 받은 Notion 페이지 ID.
+                  description: action="update"/"delete" 필수. list_record로 받은 Notion 페이지 ID.
                 cache_key:
                   type: string
                   description: >-
@@ -114,6 +132,25 @@ paths:
                       already existed (same cache_key, or same title+date
                       when no cache_key was given) and nothing new was
                       created; record_id/page_url point at the existing row.
+                  category:
+                    type: string
+                    description: 일정 action="create" 성공 시 실제 저장된 구분 이름.
+                  category_created:
+                    type: boolean
+                    description: allow_new_category=true로 새 구분 선택지를 만든 경우 true.
+                  allowed_categories:
+                    type: array
+                    items: { type: string }
+                    description: 허용되지 않는 구분으로 실패했을 때, 가능한 값 목록.
+                  deleted:
+                    type: object
+                    description: action="delete" 성공 시 삭제된 일정의 title과 date(start, end).
+                    properties:
+                      title: { type: string }
+                      date: { type: object }
+                  cache_key_unlinked:
+                    type: string
+                    description: action="delete"로 연결이 끊긴 보관함 키 (보관함 데이터 자체는 유지).
                   before: { type: object }
                   after: { type: object }
                   need_choice: { type: boolean }
@@ -133,7 +170,7 @@ paths:
   /list_record:
     post:
       operationId: list_record
-      summary: List 일정 rows, bot-created 노트 pages, or child pages under a path
+      summary: List 일정 rows, 구분 options, bot-created 노트 pages, or child pages under a path
       requestBody:
         required: true
         content:
@@ -144,7 +181,13 @@ paths:
               properties:
                 type:
                   type: string
-                  enum: ["일정", "노트", "페이지", "보관함", "변경 알림"]
+                  enum: ["일정", "노트", "페이지", "구분", "보관함", "변경 알림", "학습 경로"]
+                  description: >-
+                    "구분": 파라미터 없이 일정 DB의 현재 구분 선택지 목록을
+                    categories로 반환.
+                    "학습 경로": 파라미터 없이 전체 목록 반환, 행마다
+                    exam_name/url/method("html"|"json")/last_success/
+                    fail_count (조회 전용).
                 page_path:
                   type: array
                   items: { type: string }
@@ -152,11 +195,17 @@ paths:
                 exam_name:
                   type: string
                   description: >-
-                    보관함 전용, 필수. 부분 일치 — "HSK"로 조회하면 "HSK 지필",
-                    "HSK IBT" 등 그 문자열을 포함하는 모든 시험명이 함께
-                    조회됩니다 (읽기 전용 — 로컬 SQLite에서 조회하며, 각 행은
-                    exam_name/group/row/label/date/text/source/last_checked/
-                    status를 담고 Notion page_url은 없습니다).
+                    보관함 전용, 필수. 부분 일치 — "HSK"는 "HSK 지필"/"HSK
+                    IBT"도 함께 반환. 각 행: exam_name/group/group_hint/row/
+                    label/date/year_known/text/source/last_checked/status
+                    (Notion page_url 없음), complete(그 시험의 마지막
+                    fetch-page 확인에서 시험일·접수가 함께 있는 일정 페이지를
+                    찾았는지; null이면 아직 기록 없음). 응답 최상위
+                    exam_status에 시험별 complete/final_url/checked_at.
+                    complete=false인 시험은 schedule-watch가 다음 실행 때
+                    다시 탐색합니다. group_hint/year_known은
+                    fetch-page 응답 필드와 동일한 의미 — fetch-page
+                    openapi.yaml 참고.
                 mark_read:
                   type: boolean
                   description: 변경 알림 전용. true면 반환한 항목을 모두 읽음 처리. 기본 false.
@@ -174,6 +223,20 @@ paths:
                   success: { type: boolean }
                   기준일: { type: string, description: 일정 전용, KST 기준일 }
                   총건수: { type: integer }
+                  categories:
+                    type: array
+                    items: { type: string }
+                    description: 구분 전용 — 현재 선택지 이름 목록.
+                  exam_status:
+                    type: array
+                    description: 보관함 전용 — 결과에 포함된 시험별 complete 상태.
+                    items:
+                      type: object
+                      properties:
+                        exam_name: { type: string }
+                        complete: { type: [boolean, "null"] }
+                        final_url: { type: [string, "null"] }
+                        checked_at: { type: [string, "null"] }
                   rows:
                     type: array
                     items:

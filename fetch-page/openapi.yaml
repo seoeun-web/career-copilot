@@ -2,19 +2,20 @@ openapi: 3.1.0
 info:
   title: Fetch Page Tool
   description: >-
-    Fetches a single HTTPS page from an allowlisted domain and extracts any
-    date/period mentions from its visible text. Never attempts to log in,
-    never follows a redirect outside the allowlist, never evaluates
-    JavaScript. Side effect: when source_type is "official" (default) and
-    the fetched page is verified_official, every event (table, definition
-    list, or free text) with a non-empty label is automatically upserted
-    (by 시험명+group+회차+항목) into the local 시험 일정 보관함 (schedule
-    cache) store — this is the only way that store is written to from a
-    fetch; source_type "user"/"search" never writes to it, even if that
-    page happens to verify as official. 시험명 is exam_name if given, else
-    a per-domain default. This has no effect on the request/response shape
-    below.
-  version: 1.3.0
+    Finds an exam's schedule on its official site in one call. Starting
+    from `url`, the tool explores the same site by itself (up to 8 pages,
+    40 seconds): schedule/registration links (including javascript:/onclick
+    paths, the site map, PDF/HWP attachments, and — when links run dry —
+    menu items clicked in a sandboxed browser), JS-rendered pages and their
+    JSON, and returns the single best page's events, filtered to
+    `exam_name`. Pass the site's main page; you do not need to find the
+    schedule page yourself. Never logs in, never submits forms, never leaves
+    the allowlisted site. Side effects on official calls to a verified
+    site, when the events match the exam: labeled events are saved to
+    보관함, the exam's complete flag is recorded (schedule-watch re-explores
+    incomplete exams), and a replayable best page becomes the exam's 학습
+    경로 for next time. source_type "user"/"search" never writes.
+  version: 3.0.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
@@ -22,7 +23,7 @@ paths:
   /fetch:
     post:
       operationId: fetch_page
-      summary: Fetch an allowlisted HTTPS page and extract date/period mentions
+      summary: Explore an exam site from a start URL and return its schedule (exam date, registration, results)
       requestBody:
         required: true
         content:
@@ -34,134 +35,140 @@ paths:
                 url:
                   type: string
                   description: >-
-                    Must be https. On the configured domain allowlist unless
-                    source_type is "user" or "search".
+                    Start page, https. Usually the exam site's main page.
+                    Must be on the domain allowlist unless source_type is
+                    "user"/"search".
+                exam_name:
+                  type: string
+                  description: >-
+                    The exam to look for, e.g. "TOEIC", "HSK 지필", "ITQ",
+                    "컴퓨터활용능력", "SQLD". Events that name it are kept
+                    (common aliases such as 토익/TOEIC, SQLD/SQL개발자
+                    match); on a single-exam site its schedule page counts
+                    even without repeating the name. Also the 보관함 시험명
+                    and the 학습 경로 key. Strongly recommended on sites
+                    with several exams. Omitted: the per-domain default name
+                    is used for saving, and no filtering is done.
                 source_type:
                   type: string
                   enum: ["official", "user", "search"]
                   default: "official"
                   description: >-
-                    "official" (default, same as omitting this field)
-                    enforces the configured domain allowlist as usual.
-                    "user"/"search" skip the allowlist for this one call —
-                    https-only, private-IP blocking, login detection, and
-                    same-site-only navigation (redirects/soft-redirects/links
-                    all stay within the requested URL's own site) still
-                    apply. "user" and "search" behave identically; use
-                    "search" for a link picked from search results.
-                exam_name:
-                  type: string
-                  description: >-
-                    Optional 보관함 시험명 (e.g. "HSK 지필") — used only as
-                    part of the cache's save key, never affects any date
-                    value. Omit to fall back to a per-domain default (e.g.
-                    hsk-korea.co.kr -> "HSK", toeic.co.kr -> "TOEIC"), or
-                    the bare domain if the site has no configured default.
+                    "official" (default) enforces the allowlist.
+                    "user"/"search" (a link from the user or a search
+                    result) skip it for this call only, but stay on that
+                    one site; https, private-IP blocking and login
+                    detection still apply.
       responses:
         "200":
           description: >-
-            Either a handled failure before any request was made
-            ("요청 실패: <reason>" — disallowed domain, non-https, private
-            IP, too many redirects), or the result of an actual fetch
-            attempt.
+            A handled pre-request failure ("요청 실패: <reason>"), or the
+            result of exploring the site.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                  message:
-                    type: string
-                    description: Present on a handled pre-fetch failure, or extra detail on a fetch result.
+                  success: { type: boolean }
                   상태:
                     type: string
                     enum: ["읽음", "로그인 필요", "읽을 수 없음"]
-                    description: Present when a fetch was actually attempted.
-                  source:
+                    description: >-
+                      "읽을 수 없음": no dates found anywhere (message says
+                      why, e.g. "일정이 이미지로만 제공되어 읽을 수 없습니다").
+                  message:
                     type: string
-                  fetchedAt:
+                    description: >-
+                      Present when something needs attention: no page had
+                      both an upcoming exam date and registration, the
+                      exam_name wasn't found, or why nothing was readable.
+                  source: { type: string, description: The url you passed. }
+                  fetchedAt: { type: string, description: ISO 8601 timestamp in KST. }
+                  final_url:
                     type: string
-                    description: ISO 8601 timestamp in KST.
+                    description: The page the events came from, when it differs from `url`. Cite this as the source.
+                  method:
+                    type: string
+                    enum: ["html", "redirect", "headless", "json", "pdf", "hwp", "hwpx"]
+                    description: >-
+                      How the chosen page was read: plain fetch (html,
+                      redirect), browser render (headless), a JSON request the
+                      page made (json), or an attachment (pdf, hwp, hwpx).
+                  complete:
+                    type: boolean
+                    description: >-
+                      True when the returned events (after exam_name
+                      filtering) include an exam-day-labeled date today or
+                      later AND a registration-labeled date, for the right
+                      exam. False: best partial result — tell the user it may
+                      be incomplete, and see `links`.
+                  exam_matched:
+                    type: boolean
+                    description: >-
+                      Only with exam_name. False means no page named that
+                      exam: the events are the best page's unfiltered dates
+                      (possibly other exams) and nothing was saved.
                   events:
                     type: array
-                    maxItems: 30
+                    maxItems: 15
                     description: >-
-                      Capped at 30, prioritized so events dated today (KST)
-                      or later come first (document order preserved within
-                      that group, then the rest); see total_events for the
-                      true count. Deduplicated by (group, label, start,
-                      end) — an identical combination surfaces only once.
-                      A date next to 약관/개인정보처리방침/시행일/공고일자/
-                      게시일/저작권 (terms of service, privacy policy,
-                      enactment/notice/posting dates, copyright) is never
-                      included — those are page boilerplate, not exam
-                      dates.
+                      Up to 15, upcoming (KST) first; total_events is the
+                      full count. Footer/terms/posting-date noise is already
+                      removed.
                     items:
                       type: object
                       properties:
                         group:
                           type: string
-                          description: >-
-                            The nearest preceding heading (h1-h6) text,
-                            verbatim — "" if none precedes it. Lets a page
-                            with several exam blocks under their own
-                            headings (e.g. HSK IBT / HSK 지필 / HSKK / YCT)
-                            keep each block's 시험일자/접수기간 pairs
-                            distinguishable instead of flattening every
-                            block into one undifferentiated sequence; two
-                            events from the same block always share the
-                            same group.
+                          description: Block title (heading, tab or card title) the date sits under.
+                        group_hint:
+                          type: string
+                          description: Literal badge text or a "...type...=" link parameter (e.g. "exam_type=HSK_IBT") telling exam variants apart.
+                        row:
+                          type: string
+                          description: Table row title (회차, 자격명, 필기/실기 …); for JSON, a sibling value.
                         label:
                           type: string
                           description: >-
-                            The name before the date: a table's column
-                            header (<th>), a definition list's <dt> text
-                            for its <dd>'s dates, or (for free-flowing
-                            text) the "이름 :" immediately before the date
-                            (e.g. "시험일자 : 10월 17일" -> "시험일자").
-                            Never guessed — "" if none of these apply.
-                        row:
-                          type: string
-                          description: Table only — verbatim text of the row's first cell; "" otherwise.
-                        start: { type: string }
-                        end: { type: string }
-                        text:
-                          type: string
-                          description: Verbatim source text (the table cell, the dd's text, or the matched line).
-                        year_known:
-                          type: boolean
-                          description: >-
-                            True only if every date in this event's
-                            start/end began with an explicit 4-digit year.
-                            A date with no year (e.g. "11월 16일") is kept
-                            exactly as written — the year is never guessed
-                            — so year_known=false marks it as such; a
-                            start/end range mixing a year-bearing date
-                            with a year-less one is year_known=false too.
-                  total_events:
-                    type: integer
-                    description: Total events found before the 30-item cap.
+                            What the date is (시험일, 원서접수, 합격자발표 …):
+                            a column/row title, a dt, or the words right
+                            before the date. Never invented; omitted if none.
+                        start: { type: string, description: 'YYYY-MM-DD, or "M월 D일" when the year is unknown.' }
+                        end: { type: string, description: Same format as start; equals start for a single day. }
+                        text: { type: string, description: The page's own text around the date (weekday/time kept), up to ~120 chars. }
+                        context: { type: string, description: Only when label is missing — nearby text to tell what the date is. }
+                        year_known: { type: boolean, description: False when start/end are "M월 D일" with no year. }
+                        year_from_2digit: { type: boolean, description: 'A "YY.MM.DD" date accepted as 20YY (official site, within ±2 years).' }
+                        year_from_context: { type: boolean, description: 'A year-less table cell ("4.4(토)") given the year the table states in its caption or title.' }
+                        popup: { type: boolean, description: From a popup/notice layer — usually a one-round summary. }
+                  total_events: { type: integer, description: Events on the chosen page before the 15 cap. }
                   links:
                     type: array
-                    maxItems: 20
+                    maxItems: 8
                     description: >-
-                      Links on the page pointing to another page on an
-                      allowed domain (menu or body), deduplicated,
-                      non-empty text only, in document order, capped at 20.
-                      Omitted (empty) whenever any event came from a table,
-                      since that page's table is usually the point. Link
-                      text is verbatim from the page.
+                      Only when complete is false: up to 8 schedule-related
+                      same-site links seen while exploring, best first. In
+                      `text`, [ ] are replaced with 「 」 (safe as a markdown
+                      link label).
                     items:
                       type: object
                       properties:
                         text: { type: string }
                         url: { type: string }
+                  visited:
+                    type: array
+                    maxItems: 8
+                    description: Every page read during exploration, in order, with its score (the highest one was returned).
+                    items:
+                      type: object
+                      properties:
+                        url: { type: string }
+                        score: { type: integer }
+                  learned_from:
+                    type: string
+                    description: Present when the exam's saved 학습 경로 supplied the answer; echoes `url`.
                   verified_official:
                     type: boolean
-                    description: >-
-                      Present when a fetch was actually attempted. True if
-                      the final page's domain is on the configured allowlist
-                      or ends in .go.kr, else false.
+                    description: True if the final page's domain is on the allowlist or ends in .go.kr.
         "400":
           description: Malformed request body.

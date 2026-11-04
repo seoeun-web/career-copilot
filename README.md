@@ -16,11 +16,21 @@ Plus one one-shot script (not an HTTP server, run on a timer):
 Each tool reads its own `.env` (gitignored) for secrets/config.
 
 `schedule_cache_store.py` is a shared local SQLite module (시험 일정 보관함
-cache, `data/schedule_cache.db` — gitignored, 700/600 permissions, WAL +
-busy_timeout) used by `fetch-page` (its only automatic writer),
-`notion-records` (read-only, `list_record type="보관함"`), and
-`schedule-watch` (writes through the same function fetch-page uses). The
-model has no save path into this store at all.
+cache, its 변경 알림 change-notification log, and its 학습된 경로 table,
+all in `data/schedule_cache.db` — gitignored, 700/600 permissions, WAL +
+busy_timeout) used by `fetch-page` (보관함/학습된 경로's primary writer —
+see its own README for the read-fetch-headless-PDF pipeline that writes
+them), `notion-records` (read-only, `list_record type="보관함"`/
+`"변경 알림"`/`"학습 경로"`, plus marking 변경 알림 rows read), and
+`schedule-watch` (writes 보관함 through the same function fetch-page uses,
+is the only writer of 변경 알림, and tracks/deletes a 학습된 경로 that
+fails across consecutive daily runs). The model has no save path into any
+of the three stores at all.
+
+`fetch-page` additionally keeps its own `.venv` (playwright, pdfminer.six,
+pyhwp + six, pyyaml — headless browser, PDF/HWP text, regression runner;
+see its README) —
+`start-tool-servers.sh` uses it automatically when present.
 
 ## Running them together
 

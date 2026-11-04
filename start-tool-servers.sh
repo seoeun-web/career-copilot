@@ -40,7 +40,12 @@ for name in "${!DEFAULT_PORTS[@]}"; do
     set +a
     : "${PORT:=${DEFAULT_PORTS[$name]}}"
     export PORT
-    exec python3 server.py --serve
+    # Use this tool's own venv (e.g. fetch-page's playwright/pdfminer) when
+    # present; other tools have no deps of their own and fall back to the
+    # system python3 as before.
+    PYTHON="$dir/.venv/bin/python3"
+    [ -x "$PYTHON" ] || PYTHON=python3
+    exec "$PYTHON" server.py --serve
   ) >> "$STATE_DIR/$name.log" 2>&1 &
   pid=$!
   PIDS+=("$pid")

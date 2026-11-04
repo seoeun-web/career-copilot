@@ -3,20 +3,22 @@
 already-running fetch-page tool server), detects date changes against the
 local 시험 일정 보관함 (schedule cache) SQLite store, propagates a confirmed
 change to a linked 일정 row in Notion (only when the source is
-verified_official), and logs every change to the 일정 변경 알림 database. A
-page that can't be read leaves everything else untouched and only updates
-that cache row's 상태 to "확인 실패".
+verified_official), and logs every detected date change ("변경됨") or newly
+confirmed check failure ("확인 실패") to that same SQLite store's 변경 알림
+table. A page that can't be read leaves everything else untouched and only
+updates that cache row's 상태 to "확인 실패".
 
-The schedule cache itself is read and written only through
-../schedule_cache_store.py's list_cache_entries/upsert_cache_entry — the
-exact same functions fetch-page uses — so there is no separate write path
-into the cache here.
+The schedule cache and its 변경 알림 log are read and written only through
+../schedule_cache_store.py's functions (list_cache_entries/
+upsert_cache_entry, add_change_log_entry) — the same ones fetch-page and
+notion-records use — so there is no separate write path into either here.
+변경 알림 is no longer a Notion database; only the 일정 (schedule) side of
+this script still talks to Notion.
 
 One-shot script — run once per invocation (e.g. by a systemd timer), not
 as a server. Reads the environment directly; run it with the same env as
-notion-records (NOTION_TOKEN, RECORDS_DB_ID, CHANGE_LOG_PAGE_ID — see
-../notion-records/.env) plus optionally FETCH_PAGE_URL (default
-http://127.0.0.1:8787/fetch).
+notion-records (NOTION_TOKEN, RECORDS_DB_ID — see ../notion-records/.env)
+plus optionally FETCH_PAGE_URL (default http://127.0.0.1:8787/fetch).
 """
 
 from __future__ import annotations
@@ -40,20 +42,28 @@ NOTION_VERSION = "2022-06-28"
 FETCH_PAGE_URL = os.environ.get("FETCH_PAGE_URL", "http://127.0.0.1:8787/fetch")
 KST = ZoneInfo("Asia/Seoul")
 
-LOOSE_DATE_RE = re.compile(r"^(\d{4})[.\-](\d{1,2})[.\-](\d{1,2})$")
+# Mirrors the two year-bearing alternatives in fetch-page's own
+# DATE_PATTERN ("YYYY.MM.DD"/"YYYY-MM-DD" and "YYYY년 MM월 DD일") — its
+# three "M월 D일" alternative (no year) is deliberately NOT matched here,
+# same as before: nothing to safely compare without guessing a year.
+LOOSE_DATE_RE = re.compile(
+    r"^(\d{4})(?:[.\-](\d{1,2})[.\-](\d{1,2})|년\s*(\d{1,2})월\s*(\d{1,2})일)$"
+)
 
 
 def normalize_loose_date(s: str | None) -> str | None:
     """fetch_page's events carry the page's own literal date format (e.g.
-    "2026.11.08"); the schedule cache and Notion's date property both want
-    "YYYY-MM-DD". Returns None for anything else (e.g. "11월 7일", no year)
-    rather than guess."""
+    "2026.11.08" or "2026년 11월 8일"); the schedule cache and Notion's date
+    property both want "YYYY-MM-DD". Returns None for anything else (e.g.
+    "11월 7일", no year) rather than guess."""
     if not s:
         return None
     m = LOOSE_DATE_RE.match(s.strip())
     if not m:
         return None
-    y, mo, d = (int(g) for g in m.groups())
+    y = int(m.group(1))
+    mo = int(m.group(2) or m.group(4))
+    d = int(m.group(3) or m.group(5))
     try:
         return date(y, mo, d).isoformat()
     except ValueError:
@@ -68,14 +78,6 @@ SCHEDULE_PROP_DATE = "날짜"
 SCHEDULE_PROP_MEMO = "메모"
 SCHEDULE_PROP_SOURCE = "출처링크"
 SCHEDULE_PROP_CACHE_KEY = "보관함 키"
-
-CHANGELOG_PROP_TITLE = "제목"
-CHANGELOG_PROP_ROW = "회차"
-CHANGELOG_PROP_LABEL = "항목"
-CHANGELOG_PROP_OLD_DATE = "이전날짜"
-CHANGELOG_PROP_NEW_DATE = "새날짜"
-CHANGELOG_PROP_OCCURRED = "발생일시"
-CHANGELOG_PROP_READ = "읽음"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("schedule_watch")
@@ -155,7 +157,7 @@ def fetch_page(url: str, exam_name: str | None = None) -> dict:
     req = urllib.request.Request(
         FETCH_PAGE_URL, data=payload, method="POST", headers={"Content-Type": "application/json"}
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=180) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -190,20 +192,18 @@ def update_schedule_date(token: str, page_id: str, start: str, end: str | None, 
     notion_request(token, "PATCH", f"/pages/{page_id}", {"properties": patch_props})
 
 
-def create_change_log_entry(
-    token: str, db_id: str, exam_name: str, row: str, label: str, old_text: str, new_text: str, today: str
+def log_change(
+    exam_name: str, group: str, row: str, label: str, status: str,
+    old_text: str | None = None, new_text: str | None = None,
 ) -> None:
-    title = f"{exam_name} {row} {label} 변경".strip()
-    props = {
-        CHANGELOG_PROP_TITLE: {"title": [{"type": "text", "text": {"content": title}}]},
-        CHANGELOG_PROP_ROW: {"rich_text": rich_text_of(row)},
-        CHANGELOG_PROP_LABEL: {"rich_text": rich_text_of(label)},
-        CHANGELOG_PROP_OLD_DATE: {"rich_text": rich_text_of(old_text)},
-        CHANGELOG_PROP_NEW_DATE: {"rich_text": rich_text_of(new_text)},
-        CHANGELOG_PROP_OCCURRED: {"date": {"start": today}},
-        CHANGELOG_PROP_READ: {"checkbox": False},
-    }
-    notion_request(token, "POST", "/pages", {"parent": {"database_id": db_id}, "properties": props})
+    """Appends one 변경 알림 row to the schedule cache's SQLite store —
+    status is CACHE_STATUS_CHANGED or CACHE_STATUS_FAILED, the only two
+    this script ever logs."""
+    title = f"{exam_name} {row} {label} {status}".strip()
+    cache_store.add_change_log_entry(
+        exam_name=exam_name, group=group, row=row, label=label,
+        title=title, status=status, old_text=old_text, new_text=new_text,
+    )
 
 
 def date_text(start: str | None, end: str | None) -> str:
@@ -212,15 +212,36 @@ def date_text(start: str | None, end: str | None) -> str:
     return f"{start}~{end}" if end and end != start else start
 
 
+def reexplore_incomplete_exams() -> None:
+    """Exams whose last fetch-page check found no complete schedule page
+    (보관함 exam_status complete=false) get the whole search re-run from
+    their original entry URL — fetch-page itself follows schedule links /
+    clicks menus, saves whatever it finds into 보관함, and updates the flag
+    (and the learned route, once a complete page turns up). Runs before
+    the normal per-source comparison so newly found rows are compared too."""
+    incomplete = cache_store.list_exam_status(complete=False)
+    logger.info("re-exploring %d incomplete exam(s)", len(incomplete))
+    for st in incomplete:
+        try:
+            result = fetch_page(st["start_url"], exam_name=st["exam_name"])
+        except (urllib.error.URLError, OSError) as e:
+            logger.warning("could not reach fetch-page while re-exploring: %s", e)
+            continue
+        logger.info(
+            "re-explored exam (complete=%s, final=%s)", result.get("complete"), result.get("final_url") or "",
+        )
+
+
 # --- main -----------------------------------------------------------------
 
 
 def main() -> None:
     token = get_env("NOTION_TOKEN")
     records_db_id = get_env("RECORDS_DB_ID")
-    changelog_db_id = get_env("CHANGE_LOG_PAGE_ID")
 
     today = datetime.now(KST).date().isoformat()
+
+    reexplore_incomplete_exams()
 
     cache_rows = cache_store.list_cache_entries()
     logger.info("loaded %d schedule-cache rows", len(cache_rows))
@@ -242,20 +263,49 @@ def main() -> None:
     checked = changed = failed = 0
 
     for source, rows in by_source.items():
+        exam_name_for_source = rows[0]["exam_name"] if rows else None
         try:
-            result = fetch_page(source, exam_name=rows[0]["exam_name"] if rows else None)
+            result = fetch_page(source, exam_name=exam_name_for_source)
         except (urllib.error.URLError, OSError) as e:
             logger.warning("could not reach fetch-page for a source: %s", e)
             result = {"success": False}
 
+        # A learned route (fetch-page's own step 0) that fails to even read
+        # is tracked here, across consecutive daily runs — a single bad day
+        # doesn't delete it (fetch-page itself already deletes on a *read
+        # that succeeds but yields 0 events*, which is a different failure
+        # mode), but two in a row does, with a 변경 알림 entry so it's
+        # visible. A success resets the counter inside fetch-page itself
+        # (touch_learned_route_success), not here.
+        learned_from = result.get("learned_from")
+        if learned_from and exam_name_for_source and (not result.get("success") or result.get("상태") != "읽음"):
+            fail_n = cache_store.record_learned_route_failure(exam_name_for_source)
+            if fail_n >= 2:
+                cache_store.delete_learned_route(exam_name_for_source)
+                log_change(
+                    exam_name=exam_name_for_source, group="", row="", label="",
+                    status=CACHE_STATUS_FAILED, old_text=learned_from, new_text="학습 경로 삭제됨",
+                )
+
         if not result.get("success") or result.get("상태") != "읽음":
             for row in rows:
                 try:
-                    cache_store.upsert_cache_entry(
-                        exam_name=row["exam_name"], group=row["group"], row=row["row"], label=row["label"],
+                    upsert_result = cache_store.upsert_cache_entry(
+                        exam_name=row["exam_name"], group=row["group"], group_hint=row["group_hint"],
+                        row=row["row"], label=row["label"],
                         start=row["start"], end=row["end"], text=row["text"], source=row["source"],
-                        status=CACHE_STATUS_FAILED,
+                        status=CACHE_STATUS_FAILED, year_known=row["year_known"],
                     )
+                    # Only a freshly-confirmed failure is worth a 변경 알림
+                    # entry — "unchanged" means this row was already 확인
+                    # 실패 (and everything else about it is still the same)
+                    # as of the last run, so logging again daily while a
+                    # source stays down would just spam the same fact.
+                    if upsert_result["action"] != "unchanged":
+                        log_change(
+                            exam_name=row["exam_name"], group=row["group"], row=row["row"], label=row["label"],
+                            status=CACHE_STATUS_FAILED, old_text=row["status"], new_text=CACHE_STATUS_FAILED,
+                        )
                 except Exception:
                     logger.warning("failed to mark a cache row as 확인 실패")
                 failed += 1
@@ -294,9 +344,10 @@ def main() -> None:
                 try:
                     cache_store.upsert_cache_entry(
                         exam_name=cache_row["exam_name"], group=cache_row["group"],
+                        group_hint=cache_row["group_hint"],
                         row=cache_row["row"], label=cache_row["label"],
                         start=cache_row["start"], end=cache_row["end"], text=cache_row["text"],
-                        source=cache_row["source"], status=CACHE_STATUS_OK,
+                        source=cache_row["source"], status=CACHE_STATUS_OK, year_known=cache_row["year_known"],
                     )
                 except Exception:
                     logger.warning("failed to refresh a cache row's last-checked date")
@@ -313,9 +364,10 @@ def main() -> None:
             try:
                 cache_store.upsert_cache_entry(
                     exam_name=cache_row["exam_name"], group=cache_row["group"],
+                    group_hint=ev.get("group_hint", cache_row["group_hint"]),
                     row=cache_row["row"], label=cache_row["label"],
                     start=new_start, end=new_end, text=ev.get("text"), source=cache_row["source"],
-                    status=CACHE_STATUS_CHANGED,
+                    status=CACHE_STATUS_CHANGED, year_known=ev.get("year_known", cache_row["year_known"]),
                 )
             except Exception:
                 logger.warning("failed to update a changed cache row")
@@ -334,11 +386,11 @@ def main() -> None:
                         logger.warning("failed to propagate a date change to a linked 일정 row")
 
             try:
-                create_change_log_entry(
-                    token, changelog_db_id, cache_row["exam_name"], cache_row["row"], cache_row["label"],
-                    old_text, new_text, today,
+                log_change(
+                    exam_name=cache_row["exam_name"], group=cache_row["group"], row=cache_row["row"],
+                    label=cache_row["label"], status=CACHE_STATUS_CHANGED, old_text=old_text, new_text=new_text,
                 )
-            except (urllib.error.HTTPError, urllib.error.URLError):
+            except Exception:
                 logger.warning("failed to create a change-log entry")
 
     logger.info("done: checked=%d changed=%d failed=%d", checked, changed, failed)

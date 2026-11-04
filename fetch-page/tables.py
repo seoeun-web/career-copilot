@@ -1,0 +1,202 @@
+"""Table → events for fetch-page.
+
+1. expand_grid: rowspan/colspan merged cells are copied into every grid
+   position they cover (copies marked spanned=True), so each cell can be
+   matched with the right row and column titles. Dates are only read from
+   a cell's origin position, never from its spanned copies.
+2. Column titles: leading header rows (≥ half <th>, or a first row with no
+   digits at all), several header rows joined per column. Without any,
+   the table's <caption> or the heading above it labels every date.
+3. Row title: the first column when it holds no date (회차, 자격명...).
+4. Transposed tables (labels down the first column, rounds across the top
+   — e.g. "구분 | 제82회 | 제83회" / "시험일 | 2.13 | 5.23") are detected by
+   their first-column cells reading like schedule labels, and read with
+   label = the leading column(s), row = the top cell of the column.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Callable
+
+# First-column words that mark a transposed table's label column.
+LABEL_WORD_RE = re.compile(r"시험일|시험일자|시험일시|접수|원서|발표|응시|시행일|수험표|결과|성적|등록|기간|마감|신청|일정|필기|실기")
+
+
+YEAR_RE = re.compile(r"(20\d{2})\s*(?:년도|학년도|년)")
+BARE_YEAR_RE = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
+
+
+def context_year(table: dict) -> int | None:
+    """The year a table's year-less cells ("4.4(토)") belong to, read from
+    its caption, the heading above it, or the text right before it —
+    only when one of them states it ("2026년 … 일정표", "<2027년도 …>")."""
+    for src in (table.get("caption"), table.get("group"), table.get("lead")):
+        if not src:
+            continue
+        m = YEAR_RE.search(src) or BARE_YEAR_RE.search(src)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
+def expand_grid(rows: list[list[dict]]) -> list[list[dict]]:
+    grid: list[list[dict]] = []
+    pending: dict[int, list] = {}  # col -> [remaining_rows, cell]
+    for row in rows:
+        out: list[dict] = []
+        col = 0
+        cells = list(row)
+        idx = 0
+        while idx < len(cells) or col in pending:
+            if col in pending:
+                rem_cell = pending[col]
+                out.append(dict(rem_cell[1], spanned=True))
+                rem_cell[0] -= 1
+                if rem_cell[0] <= 0:
+                    del pending[col]
+                col += 1
+                continue
+            cell = cells[idx]
+            idx += 1
+            colspan = max(1, min(int(cell.get("colspan") or 1), 50))
+            rowspan = max(1, min(int(cell.get("rowspan") or 1), 100))
+            for k in range(colspan):
+                out.append(cell if k == 0 else dict(cell, spanned=True))
+                if rowspan > 1:
+                    pending[col] = [rowspan - 1, dict(cell, spanned=True)]
+                col += 1
+        grid.append(out)
+    return grid
+
+
+def _row_is_all_text(row: list[dict]) -> bool:
+    texts = [_clean(c["text"]) for c in row]
+    texts = [t for t in texts if t]
+    return bool(texts) and all(not any(ch.isdigit() for ch in t) for t in texts)
+
+
+def _is_header_row(row: list[dict]) -> bool:
+    return bool(row) and 2 * sum(1 for c in row if c.get("tag") == "th") >= len(row)
+
+
+def extract_table_events(
+    tables: list[dict],
+    spans_fn: Callable[[str], list],
+    sniff_label: Callable[[str], str],
+    is_boilerplate: Callable[[str], bool],
+    context_window: Callable[[str, int, int], str],
+) -> list[dict]:
+    events: list[dict] = []
+    for table in tables:
+        grid = expand_grid(table["rows"])
+        grid = [r for r in grid if r]
+        if not grid:
+            continue
+        group = table.get("group", "")
+        popup = bool(table.get("popup"))
+        year = context_year(table)
+
+        def cell_spans(text: str):
+            return spans_fn(text, md_dot=True, context_year=year)
+
+        def emit(text: str, row_label: str, col_label: str, blanket_label: bool = False) -> None:
+            line = _clean(text)
+            if not line or is_boilerplate(line):
+                return
+            for sp in cell_spans(line):
+                # A real column title wins; a blanket one (caption/heading)
+                # yields to a label written right before the date in the cell.
+                sniffed = sniff_label(line[: sp.pos])
+                label = (sniffed or col_label) if blanket_label else (col_label or sniffed)
+                ev = {
+                    "group": group, "row": row_label, "label": label,
+                    "start": sp.start, "end": sp.end,
+                    "text": line if len(line) <= 120 else (
+                        ("…" if sp.pos > 50 else "") + line[max(0, sp.pos - 50): sp.end_pos + 50].strip()
+                        + ("…" if sp.end_pos + 50 < len(line) else "")
+                    ),
+                    "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
+                    "year_from_context": sp.year_from_context,
+                }
+                if not label:
+                    ev["context"] = context_window(line, sp.pos, sp.end_pos)
+                if popup:
+                    ev["popup"] = True
+                events.append(ev)
+
+        # --- transposed? -------------------------------------------------
+        first = grid[0]
+        corner = first[0]
+        lead = 1
+        while lead < len(first) and first[lead].get("spanned") and _clean(first[lead]["text"]) == _clean(corner["text"]):
+            lead += 1
+        label_like = sum(
+            1 for r in grid[1:]
+            if r and not cell_spans(_clean(r[0]["text"])) and LABEL_WORD_RE.search(_clean(r[0]["text"]))
+        )
+        top_has_dates = any(cell_spans(_clean(c["text"])) for c in first[lead:])
+        if label_like >= 2 and not top_has_dates and len(first) > lead:
+            for r in grid[1:]:
+                parts = []
+                for c in r[:lead]:
+                    t = _clean(c["text"])
+                    if t and t not in parts:
+                        parts.append(t)
+                label = " ".join(parts)
+                for ci in range(lead, len(r)):
+                    c = r[ci]
+                    if c.get("spanned"):
+                        continue
+                    col_title = _clean(first[ci]["text"]) if ci < len(first) else ""
+                    emit(c["text"], col_title, label)
+            continue
+
+        # --- normal orientation ------------------------------------------
+        header_rows = 0
+        while header_rows < len(grid) and _is_header_row(grid[header_rows]):
+            header_rows += 1
+        if header_rows == 0 and _row_is_all_text(grid[0]):
+            header_rows = 1
+        headers: dict[int, str] = {}
+        for hr in grid[:header_rows]:
+            for ci, c in enumerate(hr):
+                t = _clean(c["text"])
+                if not t:
+                    continue
+                prev = headers.get(ci, "")
+                if t != prev and t not in prev.split(" / "):
+                    headers[ci] = f"{prev} / {t}" if prev else t
+        blanket = "" if headers else (table.get("caption") or group)
+
+        for r in grid[header_rows:]:
+            # Row title: every leading cell up to the first one with a date
+            # ("빅데이터 분석기사 | 제12회 | 필기" -> "빅데이터 분석기사 제12회 필기"),
+            # rowspan copies included.
+            parts = []
+            for c in r:
+                t = _clean(c["text"])
+                if not t or t in ("-", "–", "—"):
+                    continue
+                if cell_spans(t) or len(parts) >= 3:
+                    break
+                if t not in parts:
+                    parts.append(t)
+            first_text = _clean(r[0]["text"])
+            row_label = " ".join(parts) if first_text and not cell_spans(first_text) else ""
+            # Key-value table ("접수기간 | 2026.11.03 ~ 11.10") with no column
+            # title: the row title is the label.
+            row_is_label = bool(row_label and LABEL_WORD_RE.search(row_label))
+            for ci, c in enumerate(r):
+                if c.get("spanned"):
+                    continue
+                col_label = headers.get(ci, "")
+                if not col_label and row_is_label and ci > 0:
+                    emit(c["text"], "", row_label)
+                else:
+                    emit(c["text"], row_label, col_label or blanket, blanket_label=not col_label)
+    return events

@@ -1,180 +1,245 @@
 # fetch-page
 
-Standalone HTTP tool exposing `POST /fetch`. Fetches a single HTTPS page
-from an allowlisted domain and extracts date/period mentions from its
-visible text. Designed to be registered in Dify as a custom tool (OpenAPI
-schema).
+Standalone HTTP tool exposing `POST /fetch`. One call —
+`fetch_page(url, exam_name)` — explores the same site from `url` on its
+own (up to 8 pages, 40 seconds), scores every page it reads, and returns
+the single best page's exam-schedule events. The same rules apply to every
+site; nothing is site-specific except two small data tables
+(`DEFAULT_EXAM_NAMES`, `EXAM_ALIASES`). Registered in Dify as a custom
+tool (`openapi.yaml`).
+
+Files: `server.py` (HTTP server, page parser, explorer), `dates.py` (date
+parsing), `tables.py` (table → events), `documents.py` (PDF/HWP/HWPX
+text), `headless.py` (sandboxed Chromium: render + menu clicks),
+`pdf_extract.py`, `tests/` (regression set).
 
 ## Run
 
 ```bash
 export PORT=8787                 # optional, defaults to 8787
 export ALLOWED_DOMAINS=example.com,another.com  # optional, extends DEFAULT_ALLOW
-python3 server.py --serve
+.venv/bin/python3 server.py --serve
 ```
 
-## Allowlist
+### One-time setup: venv dependencies
 
-`DEFAULT_ALLOW` in `server.py` is **empty by default** — with nothing
-configured, every request is rejected (`"요청 실패: 허용된 도메인이 설정되지
-않았습니다"`). Add real hostnames to `DEFAULT_ALLOW` in the code, and/or
-set `ALLOWED_DOMAINS` (comma-separated) to extend it without editing code.
-A subdomain of an allowed domain is allowed too (`docs.example.com` is
-covered by `example.com`).
+Headless rendering, PDF and HWP text and the regression runner need
+packages the system Python (PEP 668, no system `pip`) doesn't have:
 
-## Safety guards
+```bash
+cd dify/tools/fetch-page
+uv venv .venv
+uv pip install --python .venv/bin/python playwright pdfminer.six pyhwp six pyyaml
+```
 
-- Only `https://` URLs on the allowlist are requested.
-- The hostname is resolved and rejected if any address is private,
-  loopback, link-local, reserved, or multicast (blocks `localhost`,
-  `127.0.0.1`, `192.168.x.x`, etc.) — independent of the allowlist check.
-- Redirects are followed manually (not by the HTTP client), re-validated
-  at every hop against the same allowlist/SSRF checks; a redirect to a
-  non-allowlisted host is blocked, and more than 5 hops fails.
-- A redirect or page whose URL looks like a login page, or whose HTML
-  contains a password input, returns `상태: "로그인 필요"` — the tool never
-  attempts to log in or work around the login wall.
-- Responses are capped at 2MB and a 10-second timeout; a non-HTML
-  `Content-Type` is rejected without reading the body.
-- Pages whose extracted text is very short relative to typical content
-  are treated as JavaScript-only shells and return `상태: "읽을 수 없음"`
-  (heuristic — this tool does not run a browser or execute JavaScript).
-- Only on such a thin page: a `<meta http-equiv="refresh">`, a JS
-  `location`/`document.location`/`window.location` assignment (or
-  `location.replace(...)`), or (as a last resort) a `<frame>`/`<iframe>`
-  `src` is pattern-matched (never executed) and followed, up to 3 hops,
-  re-validated against the allowlist/SSRF/login checks at every hop.
-  Matches inside `<!-- -->` or after `//` are ignored as dead code,
-  except the classic `<script><!-- ... --></script>` wrapper, which still
-  executes. This only fires when the current page is already too thin to
-  use (a `location.href` buried in a conditional on an otherwise
-  content-rich page is left alone, since it may never actually run).
+Chromium is the system package (`/usr/bin/chromium`), not Playwright's
+download. `start-tool-servers.sh` prefers `.venv/bin/python3`. Each piece
+is optional at runtime: without playwright there is no headless step,
+without pdfminer no PDF text, without `hwp5txt` (pyhwp) no HWP text —
+the rest still works. HWPX needs nothing extra.
+
+## A. Exploring a site (one call)
+
+1. **Step 0 — learned route.** With an `exam_name` (official calls), the
+   exam's 학습 경로 is read first with one plain request. If that page is
+   already complete for this exam, nothing else is fetched.
+2. **Start page**, then the best-scoring **candidate links**, up to
+   `MAX_PAGES` (8) pages within `EXPLORE_BUDGET_S` (40 s). Every request's
+   timeout shrinks to what's left of the budget.
+3. Each page: a plain fetch (hard/soft redirects followed). If that gives
+   nothing usable — a JS shell, no labeled dates — and ≥10 s remain, a
+   headless render, whose rendered HTML and same-domain JSON XHRs are both
+   read. Attachments (PDF/HWP/HWPX) are read as documents.
+4. **Candidate links** come from every page read: `<a href>`, a path inside
+   `javascript:`/`onclick` (`fnNetFunnelAction('/x.do')`), the body of the
+   function an onclick calls (`onclick="fnGoMain()"` → `function
+   fnGoMain(){…"/main/mainPage.do"…}`), `<button onclick>`, image `alt`
+   text as link text, `<frame>`/`<iframe>` sources, the site map, and
+   attachments. Score (`score_link`):
+   - +3 per word in the link text: 일정, 시행, 접수, 원서, 연간, 시험안내
+     (+3 more for 시험일정/시행일정/접수일정); +1 per schedule word in the
+     URL (schedule, calendar, receipt, plan…);
+   - +4 if the text names the exam_name (+2 partly), +2 if the URL does;
+   - a site map is at least 4; a short menu item +2; an attachment +1;
+   - an intro page's way in (홈페이지/메인/바로가기, `/main/`) scores 3;
+   - **−10 (never visited)**: 로그인, 회원, 채용, FAQ/자주하는, 마이페이지,
+     나의, 개인정보, 이용약관, or login/member/join/recruit/mypage in the URL.
+5. **Click fallback.** When no candidate scores ≥3 and ≥18 s remain,
+   headless loads the start page and clicks (via `el.click()`, so hidden
+   dropdown items work) each short element whose own text contains
+   시험일정/시행일정/연간일정/접수안내, up to 4, and the pages they lead to
+   become candidates (score 8). One-time parameters (`netfunnel_key`,
+   `jsessionid`) are stripped.
+6. **Stopping.** Exploration stops at 8 pages / 40 s, or once a page is
+   complete for this exam — except that while ≥15 s remain and a strong
+   link (score ≥6) is left, it keeps looking for a better page.
+7. **The answer** is the highest-scoring page (`assess`): +100 if the
+   events match `exam_name` (so the right exam always wins), labeled events
+   (≤20), 2 × upcoming labeled events (≤15), +10 for an exam-day label,
+   +10 for a registration label, +30 if complete; a page with nothing
+   usable is capped at 5 before the exam bonus. `visited` in the response
+   lists every page read with its score.
+
+Example — historyexam.go.kr from the bare domain: `/` is an intro page
+whose only exits are buttons calling `fnGoMain()`; the function body gives
+`/main/mainPage.do`; its menu links are `javascript:void(0)` +
+`onclick="fnNetFunnelAction('/…')"`; the 시험 일정 page is linked only
+from the 사이트맵. The site's anti-bot layer (mbuster/NetFunnel) answers
+the same URL with 200 or 404 inconsistently, so a single fetch can fail
+where the next succeeds.
+
+## B. Filtering order (every format)
+
+1. **Noise** is dropped at extraction: text inside `<footer>` or a
+   footer/copyright-classed block (its links still count), lines with
+   약관 / 개인정보 처리방침 / 등록일 / 작성일 / 게시일 / 공고일자 / 조회수 /
+   저작권 / Copyright / "…부터 시행". Dates in a popup/notice layer are kept
+   but marked `popup: true`. PDF metadata is never read (body text only),
+   and a PDF served as text/html is detected by its signature, never parsed
+   as HTML.
+2. **exam_name.** Events whose own group/row/label/text/context contain
+   every exam_name token (aliases: 토익↔TOEIC, SQLD↔SQL개발자, 컴활↔
+   컴퓨터활용능력 …) are kept. If none do, page-level context decides for
+   all: the page `<title>`, the text of the link that led to the page, and
+   the site's own exam (`DEFAULT_EXAM_NAMES`, e.g. hanja.re.kr →
+   한자능력검정 — a single-exam site's schedule page counts even if it
+   never repeats the name; multi-exam sites like HSK or KPC still need the
+   specific name). If still nothing matches, every event is returned with
+   `exam_matched: false` — and nothing is saved to 보관함 or learned.
+3. **Upcoming first**, then at most 15 (`total_events` is the full count).
+4. **complete** is judged on the filtered events: an exam-day-labeled event
+   dated today or later AND a registration-labeled event, AND the exam
+   matched. Exam-day labels: 시험일/시험일자/시험일시/국내시험일/응시일/
+   시행일/시험기간, or a label that is the exam itself (필기시험, 실기시험,
+   정기시험) unless it's about 접수 or results. Registration labels:
+   접수/원서/신청 (신청마감일 included).
+
+## C. Dates (`dates.py`)
+
+Start forms: `YYYY.MM.DD`, `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY. M. D.`,
+`YYYY년 M월 D일`, `YY.MM.DD` (official domain and within ±2 years only —
+otherwise not a date at all), `M월 D일` (year unknown). A range is a start,
+optional weekday/time (`(화) 10:00`, `오전 9시`), a separator (`~ ∼ 〜 ～ –
+—`, or ` - ` with spaces), and an end that may omit the year or the
+year+month — inherited from the start; an inherited end before the start
+rolls to the next year (next month when only the day was given). Output
+`start`/`end` are ISO `YYYY-MM-DD` when the year is known, else the literal
+`M월 D일` with `year_known: false`. Weekday/time stay in `text`.
+
+**Table cells only**: `M.D` (`4.4(토)`, `3.3~9`, `2.13.(토)`) and `M월 D일`
+take the year the table states in its caption, the heading above it, or
+the text right before it (`2026년 … 일정표`, `<2027년도 …>`) —
+`year_from_context: true`. A cell's end may also be a bare day (`~9`).
+
+## D. Tables and structure (`tables.py`, parser)
+
+- rowspan/colspan are expanded so every position knows its row and column
+  titles; dates are read once, from the cell's own position. Unclosed
+  `<td>`/`<tr>` are closed the way browsers do.
+- Column titles: leading `<th>`-majority rows (several rows joined:
+  `접수기간 / 정기`), or a first row without digits. None → the caption /
+  heading labels every date, unless a cell carries its own label.
+- Row title: the leading non-date cells (`빅데이터 분석기사 제12회 필기`).
+- Key-value tables (`접수기간 | 2026.11.03 ~ 11.10`): the row title is the
+  label. Transposed tables (labels down the first column, rounds across the
+  top): label = first column(s), row = top cell.
+- A table nested in another table's cell is its own table.
+- Labels outside tables: `이름 :` before a date, a dt/dd pair, or a
+  schedule word written right before the date (`시험일2026-12-12`,
+  `성적발표일 2026.11.11`) — never a sentence fragment.
+- `group`: nearest h1-h6, or a tab/card/box title (class `tit`, `title`,
+  `card-title`…, outside nav/menus, never a link). `group_hint`: badge text
+  or a `…type…=` link parameter (`exam_type=HSK_IBT`).
+
+## E. Formats (`documents.py`)
+
+HTML; AJAX JSON seen by headless (scanned for dates; the JSON itself is
+never put in the response; events from JSON have no `label`); PDF (pdfminer
+body text — an image-only PDF is reported as "이미지로만 제공"); HWP v5
+(`hwp5txt` from pyhwp, 15 s limit); HWPX (zip XML, built in). Documents are
+detected by signature (`%PDF`, OLE, zip with `Contents/section*.xml`), not
+by URL. Attachment text loses table structure, so its events are often
+unlabeled. The HWP path has been checked only for the tool being installed
+and runnable, not on a real schedule HWP (none was found on the test sites).
+
+## Learned routes (학습 경로)
+
+Keyed by exam_name; stored in `../schedule_cache_store.py`'s
+`learned_route` table; read-only via notion-records `list_record
+type="학습 경로"`. Saved only for an official call on a verified_official
+domain, when the events matched the exam, for a plain-HTTP-replayable
+result (html, json, or a redirect result saved as its final URL;
+headless/pdf/hwp never). A complete page replaces the route — unless the
+existing route was only unreadable this call (counted by schedule-watch
+instead); an incomplete-but-usable page is saved only when there is none.
+A route that reads fine but has nothing usable is deleted at once.
+
+## 보관함 (schedule cache) and exam status
+
+On an official call to a verified_official page whose events matched the
+exam (or no exam_name was given), every labeled event is upserted into
+보관함 (시험명 + group + 회차 + 항목). Each exam's `complete` flag goes to
+`exam_status`; schedule-watch re-runs the whole search for exams still
+`complete: false`. `source_type: "user"/"search"` never writes either.
+
+## Allowlist and safety
+
+- `DEFAULT_ALLOW` is empty; `ALLOWED_DOMAINS` (comma-separated) extends it.
+  Subdomains are included. Only `https://`, only allowlisted hosts (or, for
+  `source_type: "user"/"search"`, the one site asked for), never a private /
+  loopback / link-local address — checked on every request, redirect,
+  frame, followed link, click destination, and every request headless
+  makes (images/fonts/media and downloads blocked).
+- Login: a login-looking URL or a password field → `상태: "로그인 필요"` for
+  the start page; a followed link that hits one is skipped. login/member/
+  mypage links are never followed. Nothing is ever typed. The click
+  fallback clicks only short elements naming a schedule page, and aborts
+  any non-GET navigation (no form can be submitted).
+- Pacing: plain requests to one host are ≥0.3 s apart; one headless
+  browser at a time; ≤8 pages and 40 s per call; 2 MB per page, 10 MB per
+  document.
 
 ## source_type
 
-`source_type: "official"` is the default (same as omitting the field):
-enforces the configured allowlist as usual.
-
-Pass `source_type: "user"` or `source_type: "search"` (identical behavior
-— "search" is for a link picked from search results) to skip the
-configured allowlist for that one call. Everything else still applies:
-https-only, private-IP/SSRF blocking, login detection, and a 10s/2MB cap.
-Redirects, soft-redirects, and returned `links` are restricted to the
-*same site* as the originally requested URL (its domain under a small
-built-in Korean-suffix-aware heuristic in `derive_base_domain` — not a
-full public-suffix list, but enough to treat `license.x.or.kr` and
-`www.x.or.kr` as the same site without opening up all of `.or.kr`).
-
-Every fetch result (any `상태`) also includes `verified_official`: `true`
-if the final page's domain is on the configured allowlist or ends in
-`.go.kr`, else `false`. In default (no `source_type`) mode this is
-trivially `true` whenever a fetch happens at all, since the allowlist was
-already enforced — it's mainly useful with `source_type` to check whether
-a search result actually landed on a known-official or `.go.kr` domain.
-
-## Date extraction
-
-Scanned for `YYYY.MM.DD`, `YYYY-MM-DD`, `YYYY년 MM월 DD일`, and the
-year-less `M월 D일`. Matched text is never reformatted or guessed —
-`start`/`end` are the literal matched substrings, and a year is never
-inferred for a year-less date (`year_known: false` marks it; `true` only
-when every date in the event's start/end began with an explicit 4-digit
-year — a range mixing a year-bearing date with a year-less one is
-`false`). Two dates joined by `~` in the same line/cell/dd become one
-range event; other matches become single-date events (`start == end`).
-
-Every event carries `group` and `label`, from whichever of these three
-sources applies:
-
-- **Inside a `<table>`**: each cell is scanned on its own (not flattened
-  together with its row-mates), so a range spanning two cells is never
-  wrongly merged. `row` is the verbatim text of that row's first cell;
-  `label` is the column header (the first row where at least half the
-  cells are `<th>`; no such row, or no header for that column → falls
-  back to sniffing a "이름 :" prefix straight off the cell text, same as
-  free text below; still nothing → `""`, never guessed). `group` is the
-  nearest heading (`<h1>`-`<h6>`) before that `<table>` opened.
-- **A definition list (`<dl><dt>...</dt><dd>...</dd></dl>`)**: each
-  `<dd>`'s dates are labeled with its `<dt>`'s text verbatim (e.g.
-  `<dt>접수기간</dt>` labels everything in the following `<dd>`). `row` is
-  always `""` here (no table row concept). Used for per-session pages
-  like HSK's `schedule.aspx?exam_type=...`, which has no table at all.
-- **Free-flowing text** (not inside a table or dt/dd): the line-based
-  scan, now also sniffing a label from the "이름 :" immediately before
-  the date (e.g. "시험일자 : 10월 17일" → `label: "시험일자"`; no such
-  prefix → `""`, never guessed). `row` is always `""`.
-
-In every case, `group` is the verbatim text of the nearest preceding
-heading (`<h1>`-`<h6>`) — `""` if none precedes it — so a page with
-several exam blocks, each under its own heading (e.g. HSK's main page:
-HSK IBT / HSK 지필 / HSKK IBT / YCT, each further split into sub-headings
-like "중국어 능력 평가 1-6급"), keeps each block's 시험일자/접수기간 pairs
-distinguishable instead of flattening every block into one
-undifferentiated sequence — two events from the same block always share
-the same `group`. A page's table and dt/dd content is excluded from the
-free-text scan, so the same date is never reported twice.
-
-A date next to 약관/개인정보처리방침/개인정보취급방침/시행일/공고일자/게시일/
-저작권 (terms of service, privacy policy, enactment/notice/posting dates,
-copyright) is dropped — those are page boilerplate, never a real exam
-date.
-
-`events` is deduplicated by `(group, label, start, end)` (an identical
-combination surfaces only once), then capped at 30 with rows dated today
-(KST) or later listed first (document order preserved within that group,
-then the rest) — see `total_events` for the count before capping and
-deduplication. A page with no dates returns `events: []`.
-
-## Link extraction
-
-Every `<a href>` on the page (menu or body) whose resolved absolute URL
-is `https://` and on the domain allowlist (subdomains included) is
-returned as `{"text": ..., "url": ...}`, in document order, deduplicated,
-non-empty text only, capped at 20. Links to disallowed domains, non-https
-links, `#fragment`/`javascript:`/`mailto:`/`tel:` links are dropped. Link
-text is the page's own text (only whitespace is collapsed) — never
-paraphrased. **Omitted (`[]`) whenever any event came from a table** —
-that table is usually the point of the page, and skipping links keeps
-the response smaller.
-
-## Schedule-cache auto-save (보관함)
-
-When `source_type` is `"official"` (default) **and** the fetched page
-resolves as `verified_official`, every event with a non-empty `label` —
-table, dt/dd, or free text alike — is automatically upserted (by
-시험명+group+회차+항목) into the local SQLite 시험 일정 보관함 store at
-`../data/schedule_cache.db`, via the shared `../schedule_cache_store.py`
-module (`upsert_cache_entry`). [notion-records](../notion-records/)'
-`list_record type="보관함"` reads from that same store. `source_type:
-"user"/"search"` never writes to it, even if the page happens to verify
-as official. A cache-write failure is logged but never affects the
-`/fetch` response. This is the *only* automatic writer to the cache — see
-that module's docstring for the other one (schedule-watch).
-
-- **시험명 (exam_name)**: the optional `exam_name` request field, used
-  verbatim as the save key's 시험명 — it never affects any date value.
-  Omit it to fall back to a friendly per-domain default (`DEFAULT_EXAM_NAMES`
-  in `server.py`, e.g. `hsk-korea.co.kr` -> `"HSK"`, `toeic.co.kr` ->
-  `"TOEIC"`), or the bare domain if the site has none configured.
-- **group**: saved alongside 회차/항목 as part of the upsert key, so a
-  page with no table at all (e.g. a plain exam-info page whose blocks are
-  only distinguished by their headings) doesn't collide different blocks'
-  같은-label events into one row — see "Date extraction" above for what
-  `group` is.
-- A date that couldn't be normalized (e.g. no year, like `"11월 16일"`)
-  is saved with `start`/`end` left unset — `text` still keeps the literal
-  value fetch-page found, so nothing is silently lost even when the date
-  itself can't be compared/sorted.
+`"official"` (default) enforces the allowlist. `"user"`/`"search"` skip it
+for this call but stay on the same site as `url` (Korean-suffix-aware
+`derive_base_domain`), with every other guard unchanged.
+`verified_official` says whether the final page is allowlisted or `.go.kr`.
 
 ## Response shape
 
-- Failures caught before any request is attempted (bad input, disallowed
-  domain, non-https, private IP, blocked/too-many redirects) return
-  `{"success": false, "message": "요청 실패: <reason>"}`.
-- An actual fetch attempt always returns `{"success": true, "상태": ...,
-  "source": ..., "fetchedAt": <KST ISO8601>, "events": [...],
-  "total_events": <int>, "links": [...], "verified_official": true|false,
-  "message": ...}`.
+`{"success": true, "상태": "읽음"|"로그인 필요"|"읽을 수 없음", "source",
+"fetchedAt", "events": [...≤15], "total_events", "verified_official",
+"method", "complete", "exam_matched" (with exam_name), "final_url" (when
+not `url`), "learned_from" (when the learned route won), "visited":
+[{"url", "score"}…≤8], "links" (only when not complete: ≤8 schedule-related
+links, `[ ]` → `「 」`), "message"}`. Events: `group`, `group_hint`, `row`,
+`label`, `start`, `end`, `text` (≤ ~120 chars around the date), `context`
+(only when no label), `year_known`, `year_from_2digit`,
+`year_from_context`, `popup` — empty/false ones omitted. Pre-request
+failures: `{"success": false, "message": "요청 실패: …"}`.
+
+## F. Regression set (`tests/`)
+
+`tests/sites.yaml` lists each site's start URL, exam_name and expectation
+(`upcoming_exam`, `registration`, `exam_matched`, or `unavailable` for a
+site with nothing readable). `tests/run_sites.py` runs them all and prints
+a table: pass, chosen page, method, labeled/total events, complete, pages
+visited, seconds, response KB.
+
+```bash
+.venv/bin/python3 tests/run_sites.py            # via the running server
+.venv/bin/python3 tests/run_sites.py --fresh    # in-process, empty DB: exploration from scratch
+.venv/bin/python3 tests/run_sites.py --only HSK # name substring, repeatable
+.venv/bin/python3 tests/run_sites.py --record   # log pass/fail flips to 변경 알림
+```
+
+Daily: `schedule-watch.service` triggers `fetch-page-regression.service`
+(`OnSuccess=`/`OnFailure=`), which runs `--record` against the server and
+appends to `~/.local/state/dify-notion-tools/regression.log`. Only a site
+whose result flipped since the last recorded run gets a 변경 알림 entry
+("… 일정 자동 확인 실패" / "… 복구"), so a site that stays broken isn't
+re-announced every day.
 
 ## Register as a Dify custom tool
 
