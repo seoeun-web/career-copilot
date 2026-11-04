@@ -176,6 +176,9 @@ A route that reads fine but has nothing usable is deleted at once.
 
 ## 보관함 (schedule cache) and exam status
 
+Every 보관함 row needs a `source`: `upsert_cache_entry` raises
+`ValueError` without one (all callers already pass the page URL).
+
 On an official call to a verified_official page whose events matched the
 exam (or no exam_name was given), every labeled event is upserted into
 보관함 (시험명 + group + 회차 + 항목). Each exam's `complete` flag goes to
@@ -246,8 +249,8 @@ registered (`source="auto"`, `approved_at` = 등록일, reasons kept) when
 ALL of `config/official.yaml`'s `auto_register` hold: ≥3 distinct success
 days, `official_score` ≥ `min_score`, a verifying TLS certificate
 (insecure=false), and ≥1 date also seen in another source — a 보관함 row of
-the same exam from another domain, or Naver news results not on that
-domain (see "Comparing sources" below) — and it matches nothing in `config/denylist.txt` (host or
+the same exam from another domain, or, when 보관함 has none, a Naver
+web/news snippet (see "Comparing sources" below) — and it matches nothing in `config/denylist.txt` (host or
 title regexes: blogs, cafes, communities, academies/textbook sales,
 shops). A revoked domain is never re-registered automatically.
 
@@ -277,6 +280,16 @@ match; same 회차 (제N회 in row/group/label), different date = conflict;
 no 회차 on either side: the two nearest future dates of that kind within
 ±3 days count as the same 회차 (different = conflict); anything else is
 incomparable.
+
+Search snippets (`official.compare_with_search`) are compared the same way
+after `search_events` reads them: results not naming the exam or on the
+candidate's own domain are dropped, each date (`dates.parse_date_spans`,
+ranges included; a year-less "10월 30일" gets the year nearest today) takes
+the clause right before it as its label. A same-kind, same-date hit is a
+"검색 일치"; a different date there is only "불확실" — never a conflict, so
+search never revokes anything. `approve_domain.naver_results` searches
+(web + news, two phrasings) at most once per candidate domain per KST day;
+results are cached in `search_cache` (a failed search isn't cached).
 
 ## Weekly report (`weekly_report.py`)
 

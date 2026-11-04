@@ -8,8 +8,9 @@
 
 --auto registers a 공식 후보 when ALL of config/official.yaml's
 auto_register conditions hold (success days, score, valid TLS, a date
-also seen in another source: 보관함 rows from another domain, or Naver
-search results not on that domain) and it isn't on config/denylist.txt;
+also seen in another source: 보관함 rows of the same exam from another
+domain, or — when 보관함 has none — Naver web/news snippets not on that
+domain, same date kind and date; searched at most once per domain per day) and it isn't on config/denylist.txt;
 it revokes a registered domain whose dates conflict with another source
 or that failed `revoke_after_failures` times in a row. Neither the model
 nor any HTTP API can do any of this.
@@ -35,8 +36,6 @@ import official  # noqa: E402
 import schedule_cache_store as store  # noqa: E402
 
 NAVER_SEARCH_URL = os.environ.get("NAVER_SEARCH_URL", "http://127.0.0.1:8789/search")
-FULL_DATE_RE = re.compile(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
-MD_RE = re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일")
 
 
 base_domain = official.derive_base_domain
@@ -65,18 +64,6 @@ def tls_ok(domain: str) -> bool:
     return False
 
 
-def dates_in_text(text: str, cand_dates: set[str]) -> set[str]:
-    """Candidate ISO dates that appear in `text` (YYYY.M.D, or M월 D일 matched by month/day)."""
-    found = set()
-    for y, m, d in FULL_DATE_RE.findall(text):
-        found.add(f"{int(y):04d}-{int(m):02d}-{int(d):02d}")
-    md = {(int(m), int(d)) for m, d in MD_RE.findall(text)}
-    for iso in cand_dates:
-        if (int(iso[5:7]), int(iso[8:10])) in md:
-            found.add(iso)
-    return found & cand_dates
-
-
 def other_cache_events(exam_name: str, domain: str) -> list[dict]:
     """보관함 rows of the same exam (aliases included) from any other domain."""
     if not exam_name:
@@ -85,26 +72,34 @@ def other_cache_events(exam_name: str, domain: str) -> list[dict]:
             if official.same_exam(r["exam_name"], exam_name) and base_domain(r.get("source") or "") != domain]
 
 
-def search_matches(exam_name: str, domain: str, cand_dates: set[str]) -> list[str]:
-    if not exam_name or not cand_dates:
+def naver_results(exam_name: str, domain: str) -> list[dict]:
+    """Naver web + news results for the exam, cached per candidate domain per
+    KST day (one search pass per domain per day). [] on any error."""
+    if not exam_name:
         return []
-    body = json.dumps({"queries": [f"{exam_name} 시험 일정", f"{exam_name} 접수 일정"], "kind": "news"}).encode()
-    try:
-        req = urllib.request.Request(NAVER_SEARCH_URL, data=body, method="POST", headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            results = json.loads(resp.read()).get("results", [])
-    except (OSError, ValueError):
-        return []
-    hits = set()
-    for it in results:
-        link = it.get("언론사링크") or it.get("링크") or ""
-        if base_domain(link) == domain:
+    day = store.today_iso()
+    cached = store.get_search_cache(domain, day, exam_name)
+    if cached is not None:
+        return cached
+    results, ok = [], False
+    for kind in ("web", "news"):
+        body = json.dumps({"queries": [f"{exam_name} 시험 일정", f"{exam_name} 접수 일정"], "kind": kind}).encode()
+        try:
+            req = urllib.request.Request(NAVER_SEARCH_URL, data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read())
+        except (OSError, ValueError):
             continue
-        hits |= dates_in_text(f"{it.get('제목', '')} {it.get('요약', '')}", cand_dates)
-    return sorted(hits)
+        if data.get("success"):
+            ok = True
+            results += data.get("results", [])
+    if ok:  # a failed search isn't cached, so it can be retried later the same day
+        store.save_search_cache(domain, day, exam_name, results)
+    return results
 
 
-def run_auto(cfg: dict | None = None, tls_check=tls_ok, search=search_matches) -> dict:
+def run_auto(cfg: dict | None = None, tls_check=tls_ok, search=naver_results) -> dict:
     """One daily pass. Returns {"registered": [...], "revoked": [...]} (also in the DB)."""
     cfg = cfg or official.load_config()
     today = datetime.now(store.KST).date()
@@ -117,11 +112,12 @@ def run_auto(cfg: dict | None = None, tls_check=tls_ok, search=search_matches) -
         denied = official.is_denied(domain, cand["title"], deny)
         if denied or cand["success_days"] < cfg["auto_register"]["min_success_days"]:
             continue  # cheap rejections first: no TLS/search calls
-        matches = official.cross_source_matches(events, other_cache_events(cand["exam_name"], domain), today)
-        if not matches:
-            matches = [f"검색 {d}" for d in search(cand["exam_name"], domain, {e["start"] for e in events})]
-        else:
-            matches = [f"보관함 {d}" for d in matches]
+        others = other_cache_events(cand["exam_name"], domain)
+        if others:
+            matches = [f"보관함 {m}" for m in official.cross_source_matches(events, others, today)]
+        else:  # no other source in 보관함: Naver snippets (a different date there is only "uncertain")
+            sr = official.compare_with_search(events, search(cand["exam_name"], domain), cand["exam_name"], today, domain)
+            matches = [f"검색 {m}" for m in sr["match"]]
         ok, why = official.auto_register_decision(cand, cfg, tls_check(domain), matches, denied)
         if ok:
             reasons = [x for x in cand["reasons"].split("; ") if x] + why

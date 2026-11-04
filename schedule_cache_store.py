@@ -141,6 +141,12 @@ CREATE TABLE IF NOT EXISTS candidate_event (
     seen_at TEXT NOT NULL,
     PRIMARY KEY (domain, exam_name, row, label, start)
 );
+CREATE TABLE IF NOT EXISTS search_cache (
+    domain TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    exam_name TEXT NOT NULL DEFAULT '',
+    results TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS official_link (
     target_domain TEXT NOT NULL,
     source_domain TEXT NOT NULL,
@@ -310,7 +316,11 @@ def upsert_cache_entry(
     re-check with no real change doesn't pile up identical history
     entries) — its action is "unchanged".
     Returns {"action": "created"|"updated"|"unchanged", "id": <row id>}.
+    Raises ValueError without a `source`: every 보관함 row must say where
+    its date came from (cross-source checks and schedule-watch need it).
     """
+    if not (isinstance(source, str) and source.strip()):
+        raise ValueError("보관함 항목에는 source가 필요합니다")
     group = group or ""
     group_hint = group_hint or ""
     label = label or ""
@@ -854,3 +864,23 @@ def merge_candidate_domain(old: str, new: str) -> None:
             conn.commit()
         finally:
             conn.close()
+
+
+def get_search_cache(domain: str, day: str, exam_name: str) -> list[dict] | None:
+    """Naver results cached for `domain` on `day` (KST) for `exam_name` — at
+    most one search per candidate domain per day (approve_domain.py); a
+    different exam on the same domain is a miss, not someone else's results."""
+    import json
+
+    rows = _run("SELECT results FROM search_cache WHERE domain = ? AND day = ? AND exam_name = ?",
+                (domain, day, exam_name))
+    return json.loads(rows[0]["results"]) if rows else None
+
+
+def save_search_cache(domain: str, day: str, exam_name: str, results: list[dict]) -> None:
+    import json
+
+    _run("""INSERT INTO search_cache (domain, day, exam_name, results) VALUES (?, ?, ?, ?)
+            ON CONFLICT(domain) DO UPDATE SET day = excluded.day, exam_name = excluded.exam_name,
+                results = excluded.results""",
+         (domain, day, exam_name, json.dumps(results, ensure_ascii=False)))

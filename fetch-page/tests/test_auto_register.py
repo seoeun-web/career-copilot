@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import approve_domain as ad  # noqa: E402
 import official  # noqa: E402
+from datetime import date  # noqa: E402
 
 store = ad.store
 CFG = official.load_config()
@@ -27,8 +28,13 @@ def cache_row(exam, source, row, label, start):
                              text="", source=source, year_known=True)
 
 
+def news(exam, dates):
+    """Fake Naver results: one news snippet per date, naming the exam."""
+    return [{"제목": f"{exam} 시험일 {d}", "요약": "", "링크": "https://news.example.com/a"} for d in dates]
+
+
 def auto(search_hits=()):
-    return ad.run_auto(CFG, tls_check=lambda d: True, search=lambda e, d, dates: list(search_hits))
+    return ad.run_auto(CFG, tls_check=lambda d: True, search=lambda exam, domain: news(exam, search_hits))
 
 
 def registered():
@@ -52,7 +58,19 @@ store._run("UPDATE official_candidate SET success_days = 3 WHERE domain = 'quiet
 assert auto()["registered"] == [] and "quiet-exam.or.kr" not in registered()
 
 # Bad TLS -> not registered.
-assert ad.run_auto(CFG, tls_check=lambda d: False, search=lambda *a: ["2026-12-05"])["registered"] == []
+assert ad.run_auto(CFG, tls_check=lambda d: False, search=lambda e, d: news(e, ["2026-12-05"]))["registered"] == []
+
+# Search shows only a different date -> "uncertain", not a match (and never a conflict).
+success("other-date.or.kr", 3, title="ODATE 시험", exam="ODATE")
+store._run("UPDATE official_candidate SET success_days = 3 WHERE domain = 'other-date.or.kr'")
+assert "other-date.or.kr" not in [x["domain"] for x in auto(["2026-12-07"])["registered"]]
+store._run("DELETE FROM official_candidate WHERE domain = 'other-date.or.kr'")  # keep later steps independent
+r = official.compare_with_search([{**EV[0], "exam_name": "ODATE"}], news("ODATE", ["2026-12-07"]), "ODATE", date(2026, 11, 4))
+assert r["match"] == [] and len(r["uncertain"]) == 1, r
+# A snippet about another exam, or on the candidate's own domain, is ignored.
+assert official.search_events(news("TOEIC", ["2026-12-05"]), "ODATE", date(2026, 11, 4)) == []
+own = [{"제목": "ODATE 시험일 2026-12-05", "요약": "", "링크": "https://www.other-date.or.kr/n"}]
+assert official.search_events(own, "ODATE", date(2026, 11, 4), "other-date.or.kr") == []
 
 # denylist: a blog / an academy title never registers, even with everything else true.
 for dom, title in [("tistory.com", "TOPCIT 일정"), ("topcit-prep.co.kr", "TOPCIT 학원")]:
@@ -86,8 +104,6 @@ assert [x["reason"] for x in r["revoked"]] == ["3회 연속 실패"], r
 assert not store.in_probation("flaky.or.kr", CFG["probation_days"])
 
 # --- comparison rules (official.compare_sources) ---
-from datetime import date  # noqa: E402
-
 T = date(2026, 11, 4)
 
 

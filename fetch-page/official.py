@@ -267,6 +267,64 @@ def compare_sources(cand_events: list[dict], other_events: list[dict], today) ->
     return out
 
 
+_MD_RE = re.compile(r"^(\d{1,2})월 (\d{1,2})일$")
+
+
+def _iso_nearest_year(s: str, today) -> str | None:
+    """"2026-11-20" as is; a year-less "10월 30일" gets the year that puts it
+    closest to `today` (a snippet from last week about "10월 30일 발표" means
+    this year, not next)."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s or ""):
+        return s
+    m = _MD_RE.match(s or "")
+    if not m:
+        return None
+    from datetime import date as _date
+
+    days = []
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            days.append(_date(y, int(m.group(1)), int(m.group(2))))
+        except ValueError:
+            continue
+    return min(days, key=lambda d: abs((d - today).days)).isoformat() if days else None
+
+
+def search_events(results: list[dict], exam_name: str, today, exclude_domain: str = "") -> list[dict]:
+    """Dated, labeled events read off Naver results (제목 + 요약) that name
+    `exam_name` and are not on `exclude_domain`. The label is the clause
+    right before each date ("…, 접수 11월 20일~27일" -> "접수")."""
+    import dates as _dates  # fetch-page/dates.py
+
+    sets = exam_token_sets(exam_name)
+    out = []
+    for it in results:
+        link = it.get("언론사링크") or it.get("링크") or ""
+        if exclude_domain and derive_base_domain(link) == exclude_domain:
+            continue
+        text = re.sub(r"\s+", " ", f"{it.get('제목', '')} {it.get('요약', '')}")
+        if not sets or not all(any(a in _ws(text) for a in alts) for alts in sets):
+            continue  # a snippet about another exam
+        prev = 0
+        for sp in _dates.parse_date_spans(text, False, today):
+            label = re.split(r"[,.;·|)\]]", text[prev:sp.pos])[-1].strip()[-20:]
+            prev = sp.end_pos
+            start, end = _iso_nearest_year(sp.start, today), _iso_nearest_year(sp.end, today)
+            if label and start:
+                out.append({"exam_name": exam_name, "row": "", "label": label, "start": start,
+                            "end": end or start, "source": link})
+    return out
+
+
+def compare_with_search(cand_events: list[dict], results: list[dict], exam_name: str, today,
+                        exclude_domain: str = "") -> dict:
+    """Like compare_sources against search snippets, but a different date is
+    only "uncertain" (a news line can be old or about another round), never
+    a conflict. Returns {"match", "uncertain", "incomparable"}."""
+    r = compare_sources(cand_events, search_events(results, exam_name, today, exclude_domain), today)
+    return {"match": r["match"], "uncertain": r["conflict"], "incomparable": r["incomparable"]}
+
+
 def cross_source_matches(cand_events: list[dict], other_events: list[dict], today) -> list[str]:
     return compare_sources(cand_events, other_events, today)["match"]
 
