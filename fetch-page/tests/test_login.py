@@ -43,7 +43,7 @@ def visit_with(headless_html):
     server._fetch_static = lambda url, orig, ov: (None, server.parse_page(shell), url, False, "자바스크립트 렌더링")
     server._fetch_plain_bytes = lambda *a, **k: None
     server.HEADLESS_AVAILABLE = True
-    server._headless = SimpleNamespace(render_and_sniff=lambda url, allowed, timeout_s: SimpleNamespace(
+    server._headless = SimpleNamespace(render_and_sniff=lambda url, allowed, timeout_s, retry_gate=False: SimpleNamespace(
         html=headless_html, final_url=url, json_responses=[]))
     ex = server._Explorer(URL, URL, "EXAM", {"example.or.kr"}, {"example.or.kr"}, date(2026, 11, 4))
     return ex.visit(URL)

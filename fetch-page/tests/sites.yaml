@@ -6,6 +6,8 @@
 #   upcoming_exam: an exam-day-labeled event dated today or later
 #   registration:  a registration-labeled (접수/원서…) event
 #   exam_matched:  the events were filtered to this exam_name (default true)
+#   visited:       a URL fragment some visited page must contain
+#   source_kind:   "page" (a schedule page) or "widget" (a main-page slice)
 #   upcoming_exam_rows: every upcoming exam-day event has a row (회차)
 #   registration_period: a registration-labeled event spanning >1 day
 #   upcoming_or_unannounced: passes on status "다음 회차 미공고" (with
@@ -39,9 +41,11 @@ sites:
   - name: TOPIK
     url: https://www.topik.go.kr/
     exam_name: TOPIK
-    # Cards of "<strong>…제N회</strong><dl>…</dl>": every exam day must carry
-    # its round, and the 접수기간 must come through as a period.
-    expect: {upcoming_exam: true, registration: true, upcoming_exam_rows: true, registration_period: true}
+    # The main page only has a card widget; the real schedule is
+    # TWGUID0020 (behind a cookie gate that bounces deep links to the main
+    # page). Every exam day must carry its round, 접수기간 must be a period.
+    expect: {upcoming_exam: true, registration: true, upcoming_exam_rows: true, registration_period: true,
+             visited: /TWGUID/TWGUID0020.do, source_kind: page}
   - name: JLPT
     url: https://www.jlpt.or.kr/
     exam_name: JLPT

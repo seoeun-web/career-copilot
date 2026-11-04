@@ -620,15 +620,22 @@ class PageParser(HTMLParser):
                 table_caption = self._table_caption_stack.pop() if self._table_caption_stack else ""
                 table_popup = self._table_popup_stack.pop() if self._table_popup_stack else False
                 table_lead = self._table_lead_stack.pop() if self._table_lead_stack else ""
-                # Nested tables are kept as tables in their own right (their
-                # cells never leak into the enclosing cell's text).
-                self.tables.append(
-                    {"group": table_group, "rows": table_rows, "caption": table_caption, "popup": table_popup,
-                     "lead": table_lead}
-                )
+                # A nested table is its own table (a board post whose 내용 cell
+                # holds the real schedule table) — unless it is a small
+                # layout table inside a cell ("국내(대한민국) | 2026.12.15 ~
+                # 12.21"): that text belongs to the enclosing cell, so the
+                # dates keep the outer row (회차) and column (접수기간).
+                inline = self._table_depth > 1 and _is_layout_table(table_rows)
+                if not inline:
+                    self.tables.append(
+                        {"group": table_group, "rows": table_rows, "caption": table_caption, "popup": table_popup,
+                         "lead": table_lead}
+                    )
             self._table_depth = max(0, self._table_depth - 1)
             if self._table_depth and self._outer_cell_stack:
                 self._row, self._cell, self._cell_tag = self._outer_cell_stack.pop()
+                if inline and self._cell is not None:
+                    self._cell.append(" " + " ".join(c["text"] for r in table_rows for c in r) + " ")
         elif not self._table_depth:
             if tag == "dt" and self._dt_depth > 0:
                 self._dt_depth -= 1
@@ -779,6 +786,18 @@ class PageParser(HTMLParser):
                 result.append((current_group, line, in_popup))
             offset += len(raw_line) + 1
         return _join_range_lines(result)
+
+
+LAYOUT_TABLE_MAX_ROWS = 2
+LAYOUT_TABLE_MAX_CELLS = 3
+
+
+def _is_layout_table(rows: list[list[dict]]) -> bool:
+    """A table nested in a cell only to lay out one value (≤2 rows, ≤3 cells
+    a row, no header cells) — its text is read as the enclosing cell's."""
+    rows = [r for r in rows if r]
+    return (0 < len(rows) <= LAYOUT_TABLE_MAX_ROWS and all(len(r) <= LAYOUT_TABLE_MAX_CELLS for r in rows)
+            and not any(c.get("tag") == "th" for r in rows for c in r))
 
 
 RANGE_SEP_EDGE_RE = re.compile(r"^(?:~|∼|〜|～|부터)|(?:~|∼|〜|～|부터)$")
@@ -1677,6 +1696,24 @@ CONTINUE_MAX_PAGES = MAX_PAGES
 CONTINUE_MIN_REMAINING_S = 15
 CONTINUE_MIN_LINK_SCORE = 6
 HEADLESS_MIN_REMAINING_S = 10
+# A schedule read off a main/home page (or the start page) is a widget —
+# usually a slice of the real schedule page. Then, even if complete, up to
+# WIDGET_MAX_LINKS links naming the schedule page are still visited (via the
+# site map, or by clicking menus in headless when no such link is in the
+# HTML), and that page wins when it has at least as many rounds and items.
+WIDGET_PATH_RE = re.compile(r"^/?$|/(?:index|main|home)[^/]*$|/main/|/[A-Za-z]*main\w*(?:\.\w+)?$", re.IGNORECASE)
+WIDGET_LINK_RE = re.compile(r"시험일정|연간일정|시험안내|일정안내|접수일정")
+WIDGET_CLICK_KEYWORDS = ("시험일정", "연간일정", "시험안내", "일정안내", "접수일정")
+WIDGET_MAX_LINKS = 2
+WIDGET_MIN_REMAINING_S = 8
+
+
+def is_widget_path(url: str) -> bool:
+    return bool(WIDGET_PATH_RE.search(urllib.parse.urlsplit(url).path))
+
+
+def _rounds_items(events: list[dict]) -> tuple[int, int]:
+    return len({ev["row"] for ev in events if ev.get("row")}), sum(1 for ev in events if ev.get("label"))
 # 다음 회차 미공고: board links checked for the next round's schedule.
 NOTICE_WORDS = ("공지", "notice", "시행계획", "연간일정", "일정 안내", "일정안내")
 
@@ -1708,6 +1745,10 @@ class _Explorer:
         self.visited_urls: set[str] = set()
         self.candidates: dict[str, dict] = {}  # url -> {"score", "text", "doc"}
         self.clicked = False
+        self.widget_visits = 0        # schedule-page links followed off a widget
+        self.widget_sitemap = False   # site map visited to find one
+        self.widget_clicked = False   # headless menu clicks tried to find one
+        self.widget_done = False
         # Step 0's outcome: None (no route), "ok", "unreadable" (a transient
         # read failure — the route must not be overwritten because of it),
         # or "stale" (read fine, nothing usable — already deleted).
@@ -1814,6 +1855,7 @@ class _Explorer:
             "url": url, "final_url": final_url, "method": method, "page": page,
             "events": a["events"], "exam_matched": a["exam_matched"], "complete": a["complete"],
             "usable": a["usable"], "score": a["score"], "json_sourced": json_sourced, "learned": learned,
+            "widget": url == self.start_url or is_widget_path(final_url),
         }
 
     # -- visiting --
@@ -1870,9 +1912,19 @@ class _Explorer:
         verified = self.is_official(urllib.parse.urlsplit(final_url).hostname or "")
         spans = self.spans_fn(verified)
         best_rec = None
+        events = _extract_events_from_page(page, spans)[0] if page is not None else []
+        # A deep link sent to an empty intro/main page (a cookie gate:
+        # topik.go.kr 302s every deep link to a blank /index.html whose JS
+        # sets the cookie and goes to the main page) is not that page: the
+        # deep link is rendered instead, reopened once the gate set its
+        # cookie. A redirect to a home page with dates of its own (a "go to
+        # site" link) is just that.
+        gated = bool(redirected and url != self.start_url and not is_widget_path(url)
+                     and is_widget_path(final_url) and not events)
         if page is not None:
-            events, _ = _extract_events_from_page(page, spans)
-            best_rec = self.make_page(url, final_url, "redirect" if redirected else "html", events, page, page.page_title)
+            if not gated:
+                best_rec = self.make_page(url, final_url, "redirect" if redirected else "html", events, page,
+                                          page.page_title)
             self.add_links(page.links, final_url)
             self.add_frames(page, final_url)
 
@@ -1884,7 +1936,8 @@ class _Explorer:
         login_wall = bool(page and page.login_wall)
         if need_headless:
             hl = _headless.render_and_sniff(
-                final_url, self.allowed, timeout_s=int(max(5, min(HEADLESS_TIMEOUT_S, self.remaining() - 3))),
+                url if gated else final_url, self.allowed,
+                timeout_s=int(max(5, min(HEADLESS_TIMEOUT_S, self.remaining() - 3))), retry_gate=gated,
             )
             if hl is not None:
                 hpage = parse_page(hl.html) if hl.html else None
@@ -1950,7 +2003,14 @@ class _Explorer:
         learned because that works). None if unreadable this time; a route
         that reads fine but no longer has usable events is deleted."""
         self.visited_urls.add(route["url"])
-        body = _fetch_plain_bytes(route["url"], route.get("http_method", "GET"))
+        if route["method"] == "headless":
+            # Only ever learned for a schedule page found past a widget that
+            # plain requests can't read (see _maybe_learn).
+            hl = (_headless.render_and_sniff(route["url"], self.allowed, timeout_s=HEADLESS_TIMEOUT_S, retry_gate=True)
+                  if HEADLESS_AVAILABLE else None)
+            body = hl.html.encode() if hl and hl.html and not is_widget_path(hl.final_url) else None
+        else:
+            body = _fetch_plain_bytes(route["url"], route.get("http_method", "GET"))
         if body is None:
             self.learned_state = "unreadable"
             return None
@@ -1965,7 +2025,8 @@ class _Explorer:
         else:
             page = parse_page(body.decode("utf-8", "replace"))
             events, _ = _extract_events_from_page(page, spans)
-            rec = self.make_page(route["url"], route["url"], "html", events, page, page.page_title, learned=True)
+            method = "headless" if route["method"] == "headless" else "html"
+            rec = self.make_page(route["url"], route["url"], method, events, page, page.page_title, learned=True)
             self.add_links(page.links, route["url"])
         if not rec["events"] or not rec["usable"]:
             self.learned_state = "stale"
@@ -1986,7 +2047,13 @@ class _Explorer:
         first = self.visit(self.start_url)
         if first is not None and "hard_terminal" in first:
             return first["hard_terminal"]
-        while len(self.pages) < MAX_PAGES and self.remaining() > 5:
+        while len(self.pages) < MAX_PAGES + WIDGET_MAX_LINKS and self.remaining() > 5:
+            if self.done() and self.widget_pending():
+                if self.follow_widget((first or {}).get("link_base") or self.start_url):
+                    continue
+                self.widget_done = True
+            if len(self.pages) >= MAX_PAGES:
+                break
             nxt = self.next_candidate()
             if self.done() and (
                 len(self.pages) >= CONTINUE_MAX_PAGES or self.remaining() < CONTINUE_MIN_REMAINING_S
@@ -2034,6 +2101,69 @@ class _Explorer:
                     continue
                 found[u] = score_link(text, u, self.tokens)
         return sorted(found, key=lambda u: -found[u])[:limit]  # stable: ties keep first-seen order
+
+    def widget_pending(self) -> bool:
+        """The best page so far is a widget and no real schedule page has
+        been read yet — keep looking (bounded)."""
+        best = self.best_page()
+        if not best or not best.get("widget") or self.widget_done or self.remaining() < WIDGET_MIN_REMAINING_S:
+            return False
+        return self.widget_visits < WIDGET_MAX_LINKS and not any(
+            p.get("events") and not p.get("widget") and p.get("exam_matched") and p.get("usable") for p in self.pages)
+
+    def follow_widget(self, base: str) -> bool:
+        """One step toward the schedule page: a link naming it, else the
+        site map (whose links are then candidates), else headless menu
+        clicks (javascript:/# menus). False when nothing is left to try."""
+        named = sorted(
+            (u for u, c in self.candidates.items()
+             if u not in self.visited_urls and not c["doc"] and WIDGET_LINK_RE.search(_norm(c["text"]))),
+            key=lambda u: -self.candidates[u]["score"])
+        if named:
+            self.widget_visits += 1
+            self.visit(named[0])
+            return True
+        if not self.widget_sitemap:
+            sitemap = next((u for u, c in self.candidates.items() if u not in self.visited_urls and (
+                any(w in _norm(c["text"]) for w in (*SITEMAP_WORDS, "전체메뉴")) or "sitemap" in u.lower())), None)
+            if sitemap:
+                self.widget_sitemap = True
+                self.visit(sitemap)
+                return True
+        if not self.widget_clicked and HEADLESS_AVAILABLE and self.remaining() > CLICK_MIN_REMAINING_S:
+            self.widget_clicked = True
+            found = _headless.click_discover(base, self.allowed, timeout_s=int(min(20, self.remaining() - 3)),
+                                             keywords=WIDGET_CLICK_KEYWORDS)
+            for c in found:
+                u = normalize_url(strip_ephemeral_params(c["url"]))
+                if u not in self.visited_urls:
+                    self.candidates[u] = {"score": 8, "text": c["text"], "doc": False}
+            return bool(found)
+        return False
+
+    def prefer_schedule_page(self, best: dict) -> dict:
+        """When a widget was read: a non-widget page of the same exam with at
+        least as many rounds and items is the answer (even if the widget
+        scored higher), and the widget only adds round items it lacks
+        (from_widget=True). over_widget marks that page (see _maybe_learn)."""
+        widgets = [p for p in self.pages if p.get("widget") and p.get("events") and p.get("exam_matched")]
+        if not widgets:
+            return best
+        widget = best if best.get("widget") else max(widgets, key=lambda p: p["score"])
+        rounds, items = _rounds_items(widget["events"])
+        pages = [p for p in self.pages if p.get("events") and not p.get("widget") and p.get("usable")
+                 and p.get("exam_matched") and all(a >= b for a, b in zip(_rounds_items(p["events"]), (rounds, items)))]
+        if not pages:
+            return best
+        page = best if best in pages else max(pages, key=lambda p: p["score"])
+        have = {(ev.get("start"), ev.get("end")) for ev in page["events"]}
+        # Only a round's schedule item (a 회차 row + an exam/registration/
+        # result label) the page lacks — not a widget's notice or ticker dates.
+        extra = [dict(ev, from_widget=True) for ev in widget["events"]
+                 if ROUND_TITLE_RE.search(ev.get("row") or "") and _label_kind(ev.get("label") or "")
+                 and (ev.get("start"), ev.get("end")) not in have]
+        return dict(page, events=page["events"] + extra, complete=page["complete"] or widget["complete"],
+                    over_widget=True)
 
     def response_links(self, exclude: str | None) -> list[dict]:
         ranked = sorted(self.candidates.items(), key=lambda kv: -kv[1]["score"])
@@ -2137,7 +2267,7 @@ def _decorate_and_cache(events: list[dict], final_url: str, source_type: str | N
 
 
 def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool, url: str, method: str,
-                 complete: bool, learned_state: str | None = None) -> None:
+                 complete: bool, learned_state: str | None = None, allow_headless: bool = False) -> None:
     """Only plain-HTTP-replayable results are learned: html, json, and a
     redirect result (learned as its final URL, read as html). A complete
     page replaces the route — unless the existing route was only
@@ -2148,7 +2278,9 @@ def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool,
         return
     if method == "redirect":
         method = "html"
-    if method not in ("html", "json"):
+    # headless: only a schedule page that beat a main-page widget (re-read
+    # with a render, cookie gate retried) — never a widget.
+    if method not in ("html", "json") and not (allow_headless and method == "headless"):
         return
     existing = cache_store.get_learned_route(exam_name)
     if existing and (not complete or learned_state == "unreadable"):
@@ -2311,6 +2443,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         record_status(False, start_rec.get("final_url") or start_url)
         return add_official(result)
 
+    best = ex.prefer_schedule_page(best)
     final_url = best["final_url"]
     final_host = urllib.parse.urlsplit(final_url).hostname or ""
     verified = is_verified_official(final_host)
@@ -2324,7 +2457,8 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     # was given) — a page about a different exam never lands under this name.
     _decorate_and_cache(events, final_url, source_type, exam_name, save=best["exam_matched"])
     if best["exam_matched"] and (best["usable"] or complete):
-        _maybe_learn(exam_name, source_type, verified, final_url, best["method"], complete, ex.learned_state)
+        _maybe_learn(exam_name, source_type, verified, final_url, best["method"], complete, ex.learned_state,
+                     allow_headless=bool(best.get("over_widget")))
     record_status(complete, final_url)
 
     # 다음 회차 미공고: every exam day of this exam is past. Check up to 2
@@ -2354,6 +2488,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     )
     add_official(result)
     result["method"] = best["method"]
+    result["source_kind"] = "widget" if best.get("widget") else "page"
     if last_round and not next_events:
         result["status"] = "다음 회차 미공고"
         result["last_round"] = last_round

@@ -46,6 +46,35 @@ def context_year(table: dict) -> int | None:
     return None
 
 
+def row_year_anchor(row: list[dict], spans_fn) -> tuple[int, object] | None:
+    """(column, date) of the row's first date written with its year — the
+    year a year-less cell in the same row ("02.20 (토)") most likely has."""
+    for ci, c in enumerate(row):
+        if c.get("spanned"):
+            continue
+        for sp in spans_fn(_clean(c["text"]), md_dot=True):
+            if sp.year_known and not sp.year_from_context:
+                return ci, sp.start
+    return None
+
+
+def cell_year(text: str, ci: int, anchor, spans_fn) -> int:
+    """The year for `text`'s year-less dates, from the row anchor: the
+    anchor's year, rolled forward when the cell is right of the anchor yet
+    would fall before it (접수 2026.12.15 → 시험 02.20 = 2027) and back when
+    it is left of the anchor yet would fall after it."""
+    aci, adate = anchor
+    y = int(adate[:4])
+    for sp in spans_fn(_clean(text), md_dot=True, context_year=y):
+        if sp.year_from_context:
+            if ci > aci and sp.start < adate:
+                return y + 1
+            if ci < aci and sp.start > adate:
+                return y - 1
+            break
+    return y
+
+
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
@@ -107,14 +136,15 @@ def extract_table_events(
         popup = bool(table.get("popup"))
         year = context_year(table)
 
-        def cell_spans(text: str):
-            return spans_fn(text, md_dot=True, context_year=year)
+        def cell_spans(text: str, ctx_year: int | None = None):
+            return spans_fn(text, md_dot=True, context_year=year or ctx_year)
 
-        def emit(text: str, row_label: str, col_label: str, blanket_label: bool = False) -> None:
+        def emit(text: str, row_label: str, col_label: str, blanket_label: bool = False,
+                 ctx_year: int | None = None) -> None:
             line = _clean(text)
             if not line or is_boilerplate(line):
                 return
-            for sp in cell_spans(line):
+            for sp in cell_spans(line, ctx_year):
                 # A real column title wins; a blanket one (caption/heading)
                 # yields to a label written right before the date in the cell.
                 sniffed = sniff_label(line[: sp.pos])
@@ -214,12 +244,14 @@ def extract_table_events(
             # Key-value table ("접수기간 | 2026.11.03 ~ 11.10") with no column
             # title: the row title is the label.
             row_is_label = bool(row_label and LABEL_WORD_RE.search(row_label))
+            anchor = None if year else row_year_anchor(r, spans_fn)
             for ci, c in enumerate(r):
                 if c.get("spanned"):
                     continue
                 col_label = headers.get(ci, "")
+                ctx = cell_year(c["text"], ci, anchor, spans_fn) if anchor else None
                 if not col_label and row_is_label and ci > 0:
-                    emit(c["text"], "", row_label)
+                    emit(c["text"], "", row_label, ctx_year=ctx)
                 else:
-                    emit(c["text"], row_label, col_label or blanket, blanket_label=not col_label)
+                    emit(c["text"], row_label, col_label or blanket, blanket_label=not col_label, ctx_year=ctx)
     return events

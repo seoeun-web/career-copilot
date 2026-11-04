@@ -41,15 +41,20 @@ the rest still works. HWPX needs nothing extra.
 ## A. Exploring a site (one call)
 
 1. **Step 0 — learned route.** With an `exam_name` (official calls), the
-   exam's 학습 경로 is read first with one plain request. If that page is
-   already complete for this exam, nothing else is fetched.
+   exam's 학습 경로 is read first with one plain request (a `headless`
+   route — only ever a schedule page found past a widget — with a render).
+   If that page is already complete for this exam, nothing else is fetched.
 2. **Start page**, then the best-scoring **candidate links**, up to
    `MAX_PAGES` (8) pages within `EXPLORE_BUDGET_S` (40 s). Every request's
    timeout shrinks to what's left of the budget.
 3. Each page: a plain fetch (hard/soft redirects followed). If that gives
    nothing usable — a JS shell, no labeled dates — and ≥10 s remain, a
    headless render, whose rendered HTML and same-domain JSON XHRs are both
-   read. Attachments (PDF/HWP/HWPX) are read as documents.
+   read. Attachments (PDF/HWP/HWPX) are read as documents. A deep link
+   whose plain fetch lands on the main page (an intro/cookie gate —
+   topik.go.kr sends every deep link to `/TWMAIN/TWMAIN0010.do` until the
+   main page's JS sets a cookie) is rendered at its own URL instead, and
+   reopened once in the same browser when the first load bounced.
 4. **Candidate links** come from every page read: `<a href>`, a path inside
    `javascript:`/`onclick` (`fnNetFunnelAction('/x.do')`), the body of the
    function an onclick calls (`onclick="fnGoMain()"` → `function
@@ -73,12 +78,23 @@ the rest still works. HWPX needs nothing extra.
 6. **Stopping.** Exploration stops at 8 pages / 40 s, or once a page is
    complete for this exam — except that while ≥15 s remain and a strong
    link (score ≥6) is left, it keeps looking for a better page.
+   **Widgets**: a schedule read off the start page or a main/index/home
+   path (`/TWMAIN/TWMAIN0010.do`, `/main/…`) is `source_kind: "widget"`.
+   Then, even when complete and while ≥8 s remain, up to 2 more pages
+   (2 extra beyond the 8) are read toward the real schedule page: a link
+   whose text names 시험일정/연간일정/시험 안내/일정 안내/접수 일정, else
+   the site map (its links become candidates), else headless clicks on
+   menu items with those words (`javascript:`/`#` menus).
 7. **The answer** is the highest-scoring page (`assess`): +100 if the
    events match `exam_name` (so the right exam always wins), labeled events
    (≤20), 2 × upcoming labeled events (≤15), +10 for an exam-day label,
    +10 for a registration label, +30 if complete; a page with nothing
    usable is capped at 5 before the exam bonus. `visited` in the response
-   lists every page read with its score.
+   lists every page read with its score. When a widget was read, a
+   non-widget page of the same exam with at least as many rounds (distinct
+   `row`s) and labeled items wins even if it scored lower; the widget only
+   adds dates that page lacks (`from_widget: true`), and that page is what
+   gets learned (as `headless` if plain requests can't read it).
 
 Example — historyexam.go.kr from the bare domain: `/` is an intro page
 whose only exits are buttons calling `fnGoMain()`; the function body gives
@@ -160,7 +176,13 @@ the text right before it (`2026년 … 일정표`, `<2027년도 …>`) —
   label. Transposed tables (labels down the first column, rounds across the
   top): label = first column(s), row = the column's title cell(s) — two
   title rows under a spanning corner join as `제105회 PBT`.
-- A table nested in another table's cell is its own table.
+- A table nested in another table's cell is its own table — unless it is a
+  small layout table (≤2 rows, ≤3 cells, no `<th>`: `국내(대한민국) |
+  2026.12.15 ~ 12.21`), whose text is read as the enclosing cell's, so the
+  dates keep that cell's row and column.
+- A year-less cell (`02.20 (토)`) in a table with no stated year takes the
+  year of the row's first full date, rolled forward when it sits right of
+  that date yet would fall before it (접수 2026.12.15 → 시험 02.20 = 2027).
 - Labels outside tables: `이름 :` before a date, a dt/dd pair, or a
   schedule word written right before the date (`시험일2026-12-12`,
   `성적발표일 2026.11.11`) — never a sentence fragment.
@@ -185,6 +207,7 @@ the text right before it (`2026년 … 일정표`, `<2027년도 …>`) —
   says which 시험일 goes with which 성적발표.
 
 Fixtures: `tests/fixtures/topik_main.html` (rendered topik.go.kr cards),
+`topik_schedule.html` (rendered TWGUID0020 table), `nested_cell_table.html`,
 `transposed_table.html`, `tab_panels.html`, `range_formats.html` —
 `python3 tests/test_structures.py`.
 

@@ -114,6 +114,13 @@ paths:
                       How the chosen page was read: plain fetch (html,
                       redirect), browser render (headless), a JSON request the
                       page made (json), or an attachment (pdf, hwp, hwpx).
+                  source_kind:
+                    type: string
+                    enum: ["page", "widget"]
+                    description: >-
+                      "widget": the dates come from a main/home page's
+                      schedule widget (no dedicated schedule page was found
+                      or it had fewer rounds) — it may be a partial list.
                   complete:
                     type: boolean
                     description: >-
@@ -187,6 +194,7 @@ paths:
                         year_from_2digit: { type: boolean, description: 'A "YY.MM.DD" date accepted as 20YY (official site, within ±2 years).' }
                         year_from_context: { type: boolean, description: 'A year-less table cell ("4.4(토)") given the year the table states in its caption or title.' }
                         popup: { type: boolean, description: From a popup/notice layer — usually a one-round summary. }
+                        from_widget: { type: boolean, description: "Not on the schedule page; added from the main page's widget." }
                         pairing_uncertain:
                           type: boolean
                           description: >-

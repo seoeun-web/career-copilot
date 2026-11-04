@@ -85,3 +85,61 @@ evs = [{"group": "g", "row": "", "label": "성적발표", "start": "2026-12-10",
 server.mark_pairing_uncertain(evs)
 assert [bool(e.get("pairing_uncertain")) for e in evs] == [True, True, False, False, False]
 print("ok")
+
+# --- topik_schedule.html — rendered TWGUID0020 (2026-11-05): one table, two
+# header rows (시험일 spans 대한민국 / 미주·유럽… / 아시아), one row per round,
+# and the 접수기간 cell holding a small layout table "국내(대한민국) | 2026.12.15 ~ 12.21".
+ev = events("topik_schedule.html")
+rounds = {}
+for e in ev:
+    rounds.setdefault(e["row"], {})[e["label"]] = (e["start"], e["end"])
+assert len(rounds) == 17 and all(r for r in rounds), list(rounds)
+assert all("접수기간" in v and "시험일 / 대한민국" in v and "성적발표일" in v for v in rounds.values()), rounds
+assert rounds["토픽 IBT 제 17 회"]["접수기간"] == ("2026-12-15", "2026-12-21")
+# Year-less "02.20 (토)" takes the row's year, rolled past the 12월 접수 → 2027.
+assert rounds["토픽 IBT 제 17 회"]["시험일 / 대한민국"] == ("2027-02-20", "2027-02-20")
+assert rounds["토픽 PBT 제 109 회"]["시험일 / 대한민국"] == ("2026-11-15", "2026-11-15")
+assert all(e["year_known"] for e in ev)
+
+# --- the same pattern, minimal: a layout table in a cell + same-row year
+ev = events("nested_cell_table.html")
+got = {(e["row"], e["label"]): (e["start"], e["end"]) for e in ev}
+assert got == {
+    ("제 17 회", "접수기간"): ("2026-12-15", "2026-12-21"),
+    ("제 17 회", "시험일 / 국내"): ("2027-02-20", "2027-02-20"),
+    ("제 17 회", "시험일 / 해외"): ("2027-02-21", "2027-02-21"),
+    ("제 17 회", "성적발표일"): ("2027-03-12", "2027-03-12"),
+    ("제 16 회", "접수기간"): ("2026-09-15", "2026-09-21"),
+    ("제 16 회", "시험일 / 국내"): ("2026-11-28", "2026-11-28"),
+    ("제 16 회", "성적발표일"): ("2026-12-18", "2026-12-18"),
+}, got
+
+# --- widget vs schedule page
+assert server.is_widget_path("https://www.topik.go.kr/TWMAIN/TWMAIN0010.do")
+assert server.is_widget_path("https://a.kr/") and server.is_widget_path("https://a.kr/main/index.do")
+assert not server.is_widget_path("https://www.topik.go.kr/TWGUID/TWGUID0020.do")
+assert not server.is_widget_path("https://exam.toeic.co.kr/receipt/examSchList.php")
+
+
+def page(url, rows, widget, score):
+    evs = [{"row": r, "label": lab, "start": d, "end": d} for r, lab, d in rows]
+    return {"url": url, "final_url": url, "events": evs, "widget": widget, "usable": True, "exam_matched": True,
+            "complete": True, "score": score}
+
+
+ex = server._Explorer.__new__(server._Explorer)
+w = page("https://a.kr/", [("제1회", "시험일", "2026-12-01"), ("제1회", "접수", "2026-11-01"),
+                           ("특별 제3회", "시험일", "2026-12-20"), ("", "접수마감", "2026-11-12"),
+                           ("모바일신분증 안내", "공지사항", "2026-05-14")], True, 184)
+full = page("https://a.kr/schedule", [("제 1 회", "시험일", "2026-12-01"), ("제 1 회", "접수", "2026-11-01"),
+                                      ("제 2 회", "시험일", "2027-01-10"), ("제 2 회", "접수", "2026-12-01"),
+                                      ("제 3 회", "접수", "2027-02-01")], False, 150)
+thin = page("https://a.kr/notice", [("제1회", "시험일", "2026-12-01")], False, 120)
+ex.pages = [w, thin, full]
+best = ex.prefer_schedule_page(w)
+assert best["url"] == "https://a.kr/schedule" and best["over_widget"], best["url"]
+# Only a round item the page lacked — not a row-less date or a notice.
+assert [e["start"] for e in best["events"] if e.get("from_widget")] == ["2026-12-20"]
+ex.pages = [w, thin]
+assert ex.prefer_schedule_page(w) is w  # fewer rounds/items: the widget stays
+print("ok (schedule page)")

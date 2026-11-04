@@ -100,6 +100,10 @@ def judge(result: dict, expect: dict, today: str) -> tuple[bool, str]:
     if expect.get("upcoming_exam"):
         if not has_upcoming():
             reasons.append("다가오는 시험일 없음")
+    if expect.get("visited") and not any(expect["visited"] in v.get("url", "") for v in result.get("visited", [])):
+        reasons.append(f"{expect['visited']} 미방문")
+    if expect.get("source_kind") and result.get("source_kind") != expect["source_kind"]:
+        reasons.append(f"source_kind={result.get('source_kind')}")
     if expect.get("upcoming_exam_rows"):
         bare = [ev for ev in events if "exam" in label_kind(ev.get("label")) and re.match(r"\d{4}-", ev.get("end") or "")
                 and ev["end"] >= today and not ev.get("row")]

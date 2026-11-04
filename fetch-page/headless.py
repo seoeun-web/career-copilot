@@ -69,11 +69,17 @@ def _domain_allowed(hostname: str, allowed_domains: set[str]) -> bool:
     return any(hostname == a or hostname.endswith("." + a) for a in allowed_domains)
 
 
-def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15) -> HeadlessResult | None:
+def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15,
+                     retry_gate: bool = False) -> HeadlessResult | None:
     """Renders `url` in headless Chromium and returns the final HTML plus
     any same-domain XHR/fetch responses that look like JSON. Returns None
     on any failure (navigation error, launch failure, timeout) — callers
-    treat that exactly like "headless didn't help", never as a hard error."""
+    treat that exactly like "headless didn't help", never as a hard error.
+
+    retry_gate: when the page lands on a different path than asked (an
+    intro/cookie gate that sends every deep link to the main page — the
+    main page's JS sets the cookie), open `url` once more in the same
+    browser context."""
     acquired = _semaphore.acquire(timeout=timeout_s)
     if not acquired:
         return None
@@ -147,6 +153,15 @@ def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15) -
                     page.wait_for_timeout(2000)
                 except Exception:
                     pass
+                if retry_gate and urllib.parse.urlsplit(page.url).path != urllib.parse.urlsplit(url).path:
+                    try:
+                        page.goto(url, wait_until="networkidle", timeout=timeout_s * 1000)
+                    except Exception:
+                        pass
+                    try:
+                        page.wait_for_timeout(1000)
+                    except Exception:
+                        pass
 
                 html = page.content()
                 final_url = page.url
@@ -233,7 +248,8 @@ _CLICK_JS = """([idx]) => {
 }"""
 
 
-def click_discover(url: str, allowed_domains: set[str], timeout_s: int = 60) -> list[dict]:
+def click_discover(url: str, allowed_domains: set[str], timeout_s: int = 60,
+                   keywords: tuple[str, ...] = CLICK_KEYWORDS) -> list[dict]:
     """Last resort when no followable schedule link exists in the HTML:
     loads `url`, finds elements whose text names a schedule page, clicks
     each (on a freshly loaded copy of the page, up to MAX_CLICKS) and
@@ -290,7 +306,7 @@ def click_discover(url: str, allowed_domains: set[str], timeout_s: int = 60) -> 
                 page.on("download", lambda d: d.cancel())
                 _load(page)
                 start_url = page.url
-                candidates = page.evaluate(_FIND_JS, [list(CLICK_KEYWORDS), CLICK_MAX_TEXT])[:MAX_CLICKS]
+                candidates = page.evaluate(_FIND_JS, [list(keywords), CLICK_MAX_TEXT])[:MAX_CLICKS]
                 page.close()
 
                 seen = set()
