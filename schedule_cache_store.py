@@ -40,7 +40,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 KST = ZoneInfo("Asia/Seoul")
@@ -114,6 +114,51 @@ CREATE TABLE IF NOT EXISTS exam_status (
     final_url TEXT,
     checked_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS official_candidate (
+    domain TEXT PRIMARY KEY,
+    exam_name TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    score INTEGER NOT NULL,
+    reasons TEXT NOT NULL DEFAULT '',
+    success_days INTEGER NOT NULL DEFAULT 0,
+    last_success_day TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    approved_at TEXT,
+    source TEXT,
+    approve_reasons TEXT,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS candidate_event (
+    domain TEXT NOT NULL,
+    exam_name TEXT NOT NULL DEFAULT '',
+    row TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    start TEXT NOT NULL,
+    end TEXT,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (domain, exam_name, row, label, start)
+);
+CREATE TABLE IF NOT EXISTS official_link (
+    target_domain TEXT NOT NULL,
+    source_domain TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (target_domain, source_domain)
+);
+CREATE TABLE IF NOT EXISTS fetch_failure (
+    exam_name TEXT NOT NULL DEFAULT '',
+    start_url TEXT NOT NULL,
+    final_url TEXT,
+    cause TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 1,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    resolved_at TEXT,
+    last_retry TEXT,
+    PRIMARY KEY (exam_name, start_url)
+);
 CREATE TABLE IF NOT EXISTS learned_route (
     exam_name TEXT PRIMARY KEY,
     url TEXT NOT NULL,
@@ -185,6 +230,26 @@ def _migrate_add_hint_and_year_known(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+_ADDED_COLUMNS = {
+    "official_candidate": (("title", "TEXT NOT NULL DEFAULT ''"), ("consecutive_failures", "INTEGER NOT NULL DEFAULT 0"),
+                           ("source", "TEXT"), ("approve_reasons", "TEXT"), ("revoked_at", "TEXT"),
+                           ("revoke_reason", "TEXT")),
+    "fetch_failure": (("last_retry", "TEXT"),),
+}
+
+
+def _migrate_official_candidate(conn: sqlite3.Connection) -> None:
+    """Additive: columns added to these tables after their first version."""
+    for table, cols in _ADDED_COLUMNS.items():
+        existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if not existing:
+            continue
+        for col, decl in cols:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    conn.commit()
+
+
 def get_connection() -> sqlite3.Connection:
     _ensure_data_dir()
     conn = sqlite3.connect(DB_PATH, timeout=10)
@@ -193,6 +258,7 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     _migrate_schema(conn)
     _migrate_add_hint_and_year_known(conn)
+    _migrate_official_candidate(conn)
     conn.executescript(SCHEMA)
     conn.commit()
     _chmod_quiet(DB_PATH, 0o600)
@@ -553,5 +619,238 @@ def list_exam_status(complete: bool | None = None) -> list[dict]:
                 d["complete"] = bool(d["complete"])
                 out.append(d)
             return out
+        finally:
+            conn.close()
+
+
+# --- 공식 후보 / 자동 등록 / 실패 사례 -------------------------------------
+#
+# official_candidate: a non-allowlisted domain fetch-page scored "likely"
+# (or one already registered), with the distinct KST days it yielded
+# matched schedule events and its consecutive failed fetches. Registered =
+# approved_at set and revoked_at NULL; source is "auto" (approve_domain.py
+# --auto, run daily after schedule-watch) or "manual" (approve_domain.py
+# <domain>). Nothing else — not the model, not any HTTP API — writes
+# approved_at/revoked_at. candidate_event: the dates such a domain
+# returned, for the cross-source match/conflict checks.
+# official_link: external domains linked from allowlisted/.go.kr pages.
+# fetch_failure: one row per (exam_name, start_url) whose fetch ended
+# 읽을 수 없음 / 로그인 필요 / complete=false / exam_matched=false; a later
+# complete, matched fetch of the same pair sets resolved_at.
+
+
+def _run(sql: str, params: tuple = ()) -> list[dict]:
+    with _lock:
+        conn = get_connection()
+        try:
+            rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+            conn.commit()
+            return rows
+        finally:
+            conn.close()
+
+
+def record_official_success(domain: str, exam_name: str, score: int, reasons: list[str], title: str = "",
+                            events: list[dict] | None = None) -> None:
+    ts, day = now_iso(), today_iso()
+    _run(
+        """INSERT INTO official_candidate (domain, exam_name, title, score, reasons, success_days, last_success_day,
+                                           created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+           ON CONFLICT(domain) DO UPDATE SET
+               exam_name = CASE WHEN excluded.exam_name != '' THEN excluded.exam_name ELSE exam_name END,
+               title = excluded.title, score = excluded.score, reasons = excluded.reasons,
+               updated_at = excluded.updated_at, consecutive_failures = 0,
+               success_days = success_days + (COALESCE(last_success_day, '') != excluded.last_success_day),
+               last_success_day = excluded.last_success_day""",
+        (domain, exam_name or "", title or "", score, "; ".join(reasons), day, ts, ts),
+    )
+    rows = [(domain, exam_name or "", e.get("row") or "", e.get("label") or "", e["start"], e.get("end"), ts)
+            for e in events or [] if e.get("start")]
+    if rows:
+        with _lock:
+            conn = get_connection()
+            try:
+                conn.executemany(
+                    """INSERT INTO candidate_event (domain, exam_name, row, label, start, end, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(domain, exam_name, row, label, start) DO UPDATE SET end = excluded.end, seen_at = excluded.seen_at""",
+                    rows,
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+
+def record_official_failure(domain: str) -> None:
+    """A failed fetch of a known candidate/registered domain (no-op for others)."""
+    _run("UPDATE official_candidate SET consecutive_failures = consecutive_failures + 1, updated_at = ? WHERE domain = ?",
+         (now_iso(), domain))
+
+
+def get_official_candidate(domain: str) -> dict | None:
+    rows = _run("SELECT * FROM official_candidate WHERE domain = ?", (domain,))
+    return rows[0] if rows else None
+
+
+def list_official_candidates(include_all: bool = False) -> list[dict]:
+    """Default: likely domains not registered and not revoked (any success_days)."""
+    where = "" if include_all else " WHERE approved_at IS NULL AND revoked_at IS NULL"
+    return _run(f"SELECT * FROM official_candidate{where} ORDER BY success_days DESC, score DESC")
+
+
+def list_candidate_events(domain: str) -> list[dict]:
+    return _run("SELECT * FROM candidate_event WHERE domain = ? ORDER BY start", (domain,))
+
+
+def register_official_domain(domain: str, source: str, reasons: list[str] | None = None) -> None:
+    """source: "auto" | "manual". Clears an earlier revocation. Only
+    approve_domain.py calls this."""
+    ts = now_iso()
+    _run(
+        """INSERT INTO official_candidate (domain, score, created_at, updated_at, approved_at, source, approve_reasons)
+           VALUES (?, 0, ?, ?, ?, ?, ?)
+           ON CONFLICT(domain) DO UPDATE SET approved_at = excluded.approved_at, source = excluded.source,
+               approve_reasons = excluded.approve_reasons, revoked_at = NULL, revoke_reason = NULL,
+               consecutive_failures = 0, updated_at = excluded.updated_at""",
+        (domain, ts, ts, ts, source, "; ".join(reasons or [])),
+    )
+
+
+def revoke_official_domain(domain: str, reason: str) -> bool:
+    rows = _run(
+        """UPDATE official_candidate SET revoked_at = ?, revoke_reason = ?, updated_at = ?
+           WHERE domain = ? AND approved_at IS NOT NULL AND revoked_at IS NULL RETURNING domain""",
+        (now_iso(), reason, now_iso(), domain),
+    )
+    return bool(rows)
+
+
+def list_registered_domains() -> list[dict]:
+    return _run("SELECT * FROM official_candidate WHERE approved_at IS NOT NULL AND revoked_at IS NULL ORDER BY approved_at")
+
+
+def list_approved_domains() -> list[str]:
+    return [r["domain"] for r in list_registered_domains()]
+
+
+def in_probation(domain: str, days: int) -> bool:
+    """True while an auto-registered domain is younger than `days` days."""
+    rows = _run(
+        """SELECT 1 FROM official_candidate WHERE domain = ? AND source = 'auto' AND revoked_at IS NULL
+           AND approved_at > ?""",
+        (domain, (datetime.now(KST) - timedelta(days=days)).isoformat(timespec="seconds")),
+    )
+    return bool(rows)
+
+
+def record_official_links(source_domain: str, target_domains: set[str]) -> None:
+    if not target_domains:
+        return
+    ts = now_iso()
+    with _lock:
+        conn = get_connection()
+        try:
+            conn.executemany(
+                """INSERT INTO official_link (target_domain, source_domain, seen_at) VALUES (?, ?, ?)
+                   ON CONFLICT(target_domain, source_domain) DO UPDATE SET seen_at = excluded.seen_at""",
+                [(t, source_domain, ts) for t in target_domains],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def is_linked_from_official(domain: str) -> bool:
+    return bool(_run("SELECT 1 FROM official_link WHERE target_domain = ? LIMIT 1", (domain,)))
+
+
+def record_fetch_failure(exam_name: str | None, start_url: str, final_url: str | None, cause: str) -> None:
+    ts = now_iso()
+    _run(
+        """INSERT INTO fetch_failure (exam_name, start_url, final_url, cause, count, first_seen, last_seen)
+           VALUES (?, ?, ?, ?, 1, ?, ?)
+           ON CONFLICT(exam_name, start_url) DO UPDATE SET
+               count = count + 1, final_url = excluded.final_url, cause = excluded.cause,
+               last_seen = excluded.last_seen, resolved_at = NULL""",
+        (exam_name or "", start_url, final_url, cause, ts, ts),
+    )
+
+
+def resolve_fetch_failure(exam_name: str | None, start_url: str) -> None:
+    _run(
+        "UPDATE fetch_failure SET resolved_at = ? WHERE exam_name = ? AND start_url = ? AND resolved_at IS NULL",
+        (now_iso(), exam_name or "", start_url),
+    )
+
+
+def mark_fetch_retry(exam_name: str | None, start_url: str) -> None:
+    _run("UPDATE fetch_failure SET last_retry = ? WHERE exam_name = ? AND start_url = ?",
+         (now_iso(), exam_name or "", start_url))
+
+
+def list_fetch_failures(limit: int | None = None, unresolved_only: bool = False) -> list[dict]:
+    """Most frequent first (list_record type="실패 사례")."""
+    sql = "SELECT * FROM fetch_failure" + (" WHERE resolved_at IS NULL" if unresolved_only else "")
+    sql += " ORDER BY count DESC, last_seen DESC" + (f" LIMIT {int(limit)}" if limit else "")
+    return _run(sql)
+
+
+def list_failures_to_retry() -> list[dict]:
+    """Unresolved, least recently retried first (never retried = oldest)."""
+    return _run("SELECT * FROM fetch_failure WHERE resolved_at IS NULL "
+                "ORDER BY last_retry IS NOT NULL, last_retry, count DESC")
+
+
+def list_official_changes(since: str, until: str) -> dict:
+    """Registrations and revocations with a timestamp in [since, until) (ISO, KST)."""
+    return {
+        "registered": _run("SELECT * FROM official_candidate WHERE approved_at >= ? AND approved_at < ? ORDER BY approved_at",
+                           (since, until)),
+        "revoked": _run("SELECT * FROM official_candidate WHERE revoked_at >= ? AND revoked_at < ? ORDER BY revoked_at",
+                        (since, until)),
+    }
+
+
+def count_resolved_failures(since: str, until: str) -> int:
+    rows = _run("SELECT COUNT(*) AS n FROM fetch_failure WHERE resolved_at >= ? AND resolved_at < ?", (since, until))
+    return rows[0]["n"]
+
+
+def merge_candidate_domain(old: str, new: str) -> None:
+    """Folds an official_candidate row stored under a non-base domain
+    ("www.topcit.or.kr") into its base-domain row ("topcit.or.kr"). If
+    either side is registered (and not revoked), the merged row is too."""
+    if old == new:
+        return
+    with _lock:
+        conn = get_connection()
+        try:
+            o = conn.execute("SELECT * FROM official_candidate WHERE domain = ?", (old,)).fetchone()
+            if o is None:
+                return
+            n = conn.execute("SELECT * FROM official_candidate WHERE domain = ?", (new,)).fetchone()
+            if n is None:
+                conn.execute("UPDATE official_candidate SET domain = ? WHERE domain = ?", (new, old))
+            else:
+                keep_old_reg = bool(o["approved_at"] and not o["revoked_at"] and not (n["approved_at"] and not n["revoked_at"]))
+                conn.execute(
+                    """UPDATE official_candidate SET
+                           success_days = MAX(success_days, ?), consecutive_failures = MAX(consecutive_failures, ?),
+                           exam_name = CASE WHEN exam_name = '' THEN ? ELSE exam_name END,
+                           approved_at = CASE WHEN ? THEN ? ELSE approved_at END,
+                           source = CASE WHEN ? THEN ? ELSE source END,
+                           approve_reasons = CASE WHEN ? THEN ? ELSE approve_reasons END,
+                           revoked_at = CASE WHEN ? THEN NULL ELSE revoked_at END,
+                           revoke_reason = CASE WHEN ? THEN NULL ELSE revoke_reason END,
+                           updated_at = ?
+                       WHERE domain = ?""",
+                    (o["success_days"], o["consecutive_failures"], o["exam_name"],
+                     keep_old_reg, o["approved_at"], keep_old_reg, o["source"], keep_old_reg, o["approve_reasons"],
+                     keep_old_reg, keep_old_reg, now_iso(), new),
+                )
+                conn.execute("DELETE FROM official_candidate WHERE domain = ?", (old,))
+            conn.execute("UPDATE OR IGNORE candidate_event SET domain = ? WHERE domain = ?", (new, old))
+            conn.execute("DELETE FROM candidate_event WHERE domain = ?", (old,))
+            conn.commit()
         finally:
             conn.close()

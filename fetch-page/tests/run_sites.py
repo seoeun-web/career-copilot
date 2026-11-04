@@ -9,6 +9,12 @@
 Prints a markdown table per site: pass, chosen page, method, labeled
 events, seconds, response size. Exit code 1 if any site failed.
 
+After the sites, the 5 unresolved 실패 사례 retried longest ago
+(data/schedule_cache.db, not already in sites.yaml) are retried — a retry
+stamps last_retry and never bumps the failure count; one that now comes back complete
+and exam-matched is marked resolved and listed as a sites.yaml 후보.
+--no-failures skips that.
+
 --record compares with the previous recorded run (data/regression_last.json)
 and adds one 변경 알림 entry per site whose pass/fail flipped, so a site
 that stays broken isn't re-announced every day. Meant to run daily right
@@ -18,6 +24,7 @@ after schedule-watch (see fetch-page-regression.service).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -51,8 +58,8 @@ def load_sites(path: str) -> list[dict]:
         return yaml.safe_load(f)["sites"]
 
 
-def call_http(url: str, exam_name: str, endpoint: str) -> tuple[dict, int]:
-    body = json.dumps({"url": url, "exam_name": exam_name}).encode()
+def call_http(url: str, exam_name: str, endpoint: str, retry: bool = False) -> tuple[dict, int]:
+    body = json.dumps({"url": url, "exam_name": exam_name, "retry": retry}).encode()
     req = urllib.request.Request(endpoint, data=body, method="POST", headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=120) as resp:
         raw = resp.read()
@@ -65,8 +72,8 @@ def make_inprocess():
     sys.path.insert(0, TOOL_DIR)
     import server  # noqa: E402
 
-    def call(url: str, exam_name: str) -> tuple[dict, int]:
-        r = server.fetch_page(url, exam_name=exam_name)
+    def call(url: str, exam_name: str, retry: bool = False) -> tuple[dict, int]:
+        r = server.fetch_page(url, exam_name=exam_name, retry=retry)
         return r, len(json.dumps(r, ensure_ascii=False).encode())
 
     return call
@@ -108,13 +115,16 @@ def main() -> int:
     ap.add_argument("--fresh", action="store_true", help="in-process with an empty scratch DB")
     ap.add_argument("--only", action="append", default=[])
     ap.add_argument("--record", action="store_true", help="log pass/fail flips to 변경 알림")
+    ap.add_argument("--no-failures", action="store_true", help="don't retry the top 실패 사례")
     ap.add_argument("--endpoint", default=os.environ.get("FETCH_PAGE_URL", "http://127.0.0.1:8787/fetch"))
     args = ap.parse_args()
 
     sites = load_sites(args.sites)
+    # The real store, loaded before --fresh points SCHEDULE_CACHE_DB_PATH at a scratch DB.
+    real_store = None if args.no_failures or args.only else load_real_store()
     if args.only:
         sites = [s for s in sites if any(o in s["name"] for o in args.only)]
-    call = make_inprocess() if args.fresh else (lambda u, e: call_http(u, e, args.endpoint))
+    call = make_inprocess() if args.fresh else (lambda u, e, retry=False: call_http(u, e, args.endpoint, retry))
     today = datetime.now(KST).date().isoformat()
 
     rows = []
@@ -147,9 +157,52 @@ def main() -> int:
     passed = sum(r["ok"] for r in rows)
     print(f"\n{passed}/{len(rows)} 통과")
 
+    if real_store is not None:
+        retry_failures(real_store, sites, call, today)
+
     if args.record:
         record(rows)
     return 0 if passed == len(rows) else 1
+
+
+def load_real_store():
+    spec = importlib.util.spec_from_file_location("real_schedule_cache_store", os.path.join(TOOLS_DIR, "schedule_cache_store.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def retry_failures(store, sites: list[dict], call, today: str, limit: int = 5) -> list[dict]:
+    """Re-run the unresolved 실패 사례 retried longest ago (not already in
+    sites.yaml); a full success is marked resolved (= sites.yaml 후보).
+    Prints a markdown table and returns its rows."""
+    known = {(s.get("exam_name") or "", s["url"]) for s in sites}
+    cases = [f for f in store.list_failures_to_retry() if (f["exam_name"], f["start_url"]) not in known][:limit]
+    out = []
+    for f in cases:
+        try:
+            r, _ = call(f["start_url"], f["exam_name"] or None, retry=True)
+            store.mark_fetch_retry(f["exam_name"], f["start_url"])  # --fresh: the call wrote a scratch DB
+        except Exception as e:
+            r = {"success": False, "message": f"호출 실패: {e}"}
+        ok, why = judge(r, {"upcoming_exam": True, "registration": True}, today)
+        solved = ok and r.get("complete") is True
+        if solved:
+            store.resolve_fetch_failure(f["exam_name"], f["start_url"])
+        out.append({"exam_name": f["exam_name"], "start_url": f["start_url"], "count": f["count"],
+                    "cause": f["cause"], "now": "해결" if solved else (why or r.get("상태") or "실패"),
+                    "sites_yaml_후보": solved})
+    if not out:
+        print("\n실패 사례: 다시 시도할 항목 없음")
+        return out
+    print("\n### 실패 사례 재시도 (가장 오래전에 재시도한 5건)\n")
+    print("| 시험명 | 시작 주소 | 횟수 | 이전 원인 | 지금 결과 | sites.yaml 후보 |")
+    print("|---|---|---|---|---|---|")
+    for o in out:
+        print(f"| {o['exam_name']} | {short(o['start_url'])} | {o['count']} | {o['cause']} | {o['now']} | "
+              f"{'✅' if o['sites_yaml_후보'] else ''} |")
+    return out
+
 
 
 def record(rows: list[dict]) -> None:
@@ -180,6 +233,10 @@ def record(rows: list[dict]) -> None:
     os.makedirs(os.path.dirname(state_path), exist_ok=True)
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump({r["name"]: r["ok"] for r in rows}, f, ensure_ascii=False)
+    # Full last run, for the weekly report (weekly_report.py).
+    with open(os.path.join(TOOLS_DIR, "data", "regression_last_run.json"), "w", encoding="utf-8") as f:
+        json.dump({"ran_at": datetime.now(KST).isoformat(timespec="seconds"),
+                   "rows": [{"name": r["name"], "ok": r["ok"], "why": r["why"]} for r in rows]}, f, ensure_ascii=False)
 
 
 if __name__ == "__main__":

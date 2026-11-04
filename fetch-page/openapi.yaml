@@ -10,12 +10,20 @@ info:
     JSON, and returns the single best page's events, filtered to
     `exam_name`. Pass the site's main page; you do not need to find the
     schedule page yourself. Never logs in, never submits forms, never leaves
-    the allowlisted site. Side effects on official calls to a verified
-    site, when the events match the exam: labeled events are saved to
-    보관함, the exam's complete flag is recorded (schedule-watch re-explores
-    incomplete exams), and a replayable best page becomes the exam's 학습
-    경로 for next time. source_type "user"/"search" never writes.
-  version: 3.0.0
+    the start site (or the allowlist). A start site that is neither
+    allowlisted nor .go.kr gets an official_score; at 5+ it is
+    verified_official="likely" and is explored and date-parsed like an
+    official site, but nothing from it is saved to 보관함/학습 경로. Side
+    effects on official calls to a verified site, when the events match the
+    exam: labeled events are saved to 보관함, the exam's complete flag is
+    recorded (schedule-watch re-explores incomplete exams), and a
+    replayable best page becomes the exam's 학습 경로 for next time.
+    source_type "user"/"search" never writes those. Every call that ends
+    읽을 수 없음 / 로그인 필요 / complete=false / exam_matched=false is logged
+    as a 실패 사례, and a likely site's successes make it a 공식 후보
+    (notion-records list_record, read-only). The allowlist is changed only
+    by a daily job and a shell command, never through any tool.
+  version: 3.2.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
@@ -36,8 +44,8 @@ paths:
                   type: string
                   description: >-
                     Start page, https. Usually the exam site's main page.
-                    Must be on the domain allowlist unless source_type is
-                    "user"/"search".
+                    A site off the allowlist is explored only within itself
+                    and scored (official_score).
                 exam_name:
                   type: string
                   description: >-
@@ -54,11 +62,18 @@ paths:
                   enum: ["official", "user", "search"]
                   default: "official"
                   description: >-
-                    "official" (default) enforces the allowlist.
-                    "user"/"search" (a link from the user or a search
-                    result) skip it for this call only, but stay on that
-                    one site; https, private-IP blocking and login
-                    detection still apply.
+                    "official" (default): an allowlisted start site may
+                    follow links across the allowlist; any other start site
+                    stays on itself. "user"/"search" (a link from the user
+                    or a search result) always stay on that one site and
+                    never write 보관함/학습 경로. https, private-IP blocking
+                    and login detection always apply.
+                search_rank:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    Optional. The url's 1-based rank in the search results
+                    it came from; top 3 raises official_score.
       responses:
         "200":
           description: >-
@@ -76,6 +91,11 @@ paths:
                     description: >-
                       "읽을 수 없음": no dates found anywhere (message says
                       why, e.g. "일정이 이미지로만 제공되어 읽을 수 없습니다").
+                      "로그인 필요": only when the start page redirects to a
+                      login URL, answers HTTP 401/403, or its main area is
+                      just a login form and no schedule event was found — a
+                      login box in the header/nav/sidebar/footer/a popup
+                      never counts.
                   message:
                     type: string
                     description: >-
@@ -168,7 +188,24 @@ paths:
                     type: string
                     description: Present when the exam's saved 학습 경로 supplied the answer; echoes `url`.
                   verified_official:
-                    type: boolean
-                    description: True if the final page's domain is on the allowlist or ends in .go.kr.
+                    oneOf:
+                      - type: boolean
+                      - type: string
+                        enum: ["likely"]
+                    description: >-
+                      true: the final page's domain is on the allowlist
+                      (incl. registered 공식 후보) or ends in .go.kr.
+                      "likely": not allowlisted, but official_score ≥ 5 —
+                      treat as probably official, cite it, but say it is
+                      not yet verified. false: neither.
+                  official_score:
+                    type: integer
+                    description: Only for a start site that is not allowlisted/.go.kr. 5 or more = "likely".
+                  official_signals:
+                    type: array
+                    items: { type: string }
+                    description: >-
+                      The score's reasons, e.g. "+3 도메인에 시험명 영문 표기",
+                      "+2 공공·비영리 도메인", "-6 학원·블로그·카페·위키·쇼핑".
         "400":
           description: Malformed request body.

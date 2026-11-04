@@ -1,0 +1,18 @@
+# fetch-page official-site thresholds. Read by official.py (likely) and
+# approve_domain.py --auto (daily auto-registration / revocation).
+
+# official_score at or above this → verified_official: "likely".
+likely_threshold: 5
+
+# Auto-registration into the allowlist needs ALL of:
+auto_register:
+  min_score: 7            # official_score at the latest success
+  min_success_days: 3     # distinct KST days with matched schedule events
+  require_valid_tls: true # https certificate verifies (insecure=false)
+  require_cross_source: true  # ≥1 event date also seen in 보관함 (other domain) or Naver search
+
+# After auto-registration: 보관함 saving only, no schedule-watch Notion edits.
+probation_days: 14
+
+# Auto-revocation: this many consecutive failed fetches of the domain.
+revoke_after_failures: 3

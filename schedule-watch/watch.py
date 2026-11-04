@@ -37,6 +37,17 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fetch-page"))
+import official  # noqa: E402  (config/official.yaml: probation_days)
+
+PROBATION_DAYS = int(official.load_config()["probation_days"])
+
+
+def in_probation(url: str) -> bool:
+    """An auto-registered domain's first PROBATION_DAYS days: 보관함 only,
+    no Notion edits (approve_domain.py --auto)."""
+    return cache_store.in_probation(official.derive_base_domain(url), PROBATION_DAYS)
+
 NOTION_API_BASE = "https://api.notion.com/v1"
 NOTION_VERSION = "2022-06-28"
 FETCH_PAGE_URL = os.environ.get("FETCH_PAGE_URL", "http://127.0.0.1:8787/fetch")
@@ -311,7 +322,9 @@ def main() -> None:
                 failed += 1
             continue
 
-        verified = bool(result.get("verified_official"))
+        # Only a fully verified site (not "likely") edits Notion, and not
+        # while an auto-registered domain is still on probation.
+        verified = result.get("verified_official") is True and not in_probation(result.get("final_url") or source)
         # A single cell can hold more than one date span (e.g. "정기접수: ...
         # 특별추가: ..."), producing multiple events with the same
         # (group, row, label) — the cache's auto-save (fetch-page's

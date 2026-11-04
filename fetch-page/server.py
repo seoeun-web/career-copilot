@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Standalone HTTP tool server exposing POST /fetch.
 
-Fetches a single HTTPS page from an allowlisted domain and extracts any
-date/period mentions from its visible text. Never logs in, never follows
-a redirect outside the allowlist, never evaluates JavaScript.
+Explores an exam site from a start URL (allowlisted, or scored by
+official.py and kept to that one site) and extracts its schedule dates.
+Never logs in, never leaves the allowlist / start site, never submits forms.
 
 Run with `--serve`; listens on PORT (default 8787). Intended to be
 registered as a Dify custom tool via openapi.yaml in this directory.
@@ -38,6 +38,7 @@ import schedule_cache_store as cache_store  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dates as _dates  # noqa: E402
+import official as _official  # noqa: E402
 import documents as _documents  # noqa: E402
 import tables as _tables  # noqa: E402
 
@@ -47,6 +48,9 @@ import tables as _tables  # noqa: E402
 DEFAULT_ALLOW: list[str] = []
 
 USER_AGENT = "fetch-page-tool/1.0"
+# Korean exam sites with an English version pick it by Accept-Language;
+# without one some (e.g. TOPCIT) serve English labels we don't classify.
+REQUEST_HEADERS = {"User-Agent": USER_AGENT, "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.5"}
 FETCH_TIMEOUT = 10
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -61,6 +65,9 @@ HEADLESS_TIMEOUT_S = 15
 
 KST = ZoneInfo("Asia/Seoul")
 
+# A page with a main-area password field is a login wall only if its
+# main-area text outside forms is shorter than this (non-whitespace chars).
+LOGIN_MAIN_TEXT_MAX = 400
 LOGIN_URL_RE = re.compile(r"(?:^|[/.])(login|signin|sign-in|log-in)(?:[/?._-]|$)", re.IGNORECASE)
 
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
@@ -257,7 +264,12 @@ class PageParser(HTMLParser):
         additionally tagged with the heading active when its <table>
         opened, and whether it sits inside a popup layer. A nested table
         is its own entry, not merged into the enclosing cell.
-      - links, has_password_input: unchanged.
+      - links: unchanged.
+      - login_wall: a password field in the main area (not header/nav/
+        aside/footer/popup) on a page whose main-area text outside forms
+        is thin — i.e. the page is the login form. A login box in the
+        site chrome never counts. footer_text: footer text (kept out of
+        events, used for official_score).
 
     Table and dt/dd content is excluded from the general chunks/line
     stream (table content always was) so the same date is never scanned
@@ -268,7 +280,10 @@ class PageParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.chunks: list[str] = []
         self.links: list[dict] = []
-        self.has_password_input = False
+        self.main_password_input = False
+        self.main_text_chars = 0  # non-whitespace text outside forms and site chrome
+        self._form_depth = 0
+        self._footer_parts: list[str] = []
         self.labeled_segments: list[dict] = []
         self.tables: list[dict] = []
 
@@ -381,8 +396,10 @@ class PageParser(HTMLParser):
                 self._popup_spans.append([offset, offset])
             self._popup_stack.append([tag, 1])
 
-        if tag == "input" and (attrs_dict.get("type") or "").lower() == "password":
-            self.has_password_input = True
+        if tag == "form":
+            self._form_depth += 1
+        if tag == "input" and (attrs_dict.get("type") or "").lower() == "password" and not self._in_chrome():
+            self.main_password_input = True
         if tag in ("frame", "iframe") and attrs_dict.get("src"):
             self.frames.append(attrs_dict["src"])
         if tag == "img" and self._anchor_depth > 0 and attrs_dict.get("alt"):
@@ -462,6 +479,8 @@ class PageParser(HTMLParser):
             if tag == "script":
                 self._in_inline_script = False
             return
+        if tag == "form":
+            self._form_depth = max(0, self._form_depth - 1)
         if tag == "title" and self._title_depth:
             self._title_depth = 0
             self.page_title = re.sub(r"\s+", " ", "".join(self._title_parts)).strip()
@@ -582,9 +601,13 @@ class PageParser(HTMLParser):
         if self._noise_stack:
             # Footer text is never an event, but its links (사이트맵...)
             # still count as links.
+            if len(self._footer_parts) < 200:
+                self._footer_parts.append(data)
             if self._anchor_depth > 0:
                 self._anchor_text_parts.append(data)
             return
+        if not self._form_depth and not self._in_chrome():
+            self.main_text_chars += len("".join(data.split()))
         for entry in self._gtitle_stack:
             entry[2].append(data)
         if self._badge_stack:
@@ -606,6 +629,17 @@ class PageParser(HTMLParser):
             self.chunks.append(data)
         if self._anchor_depth > 0:
             self._anchor_text_parts.append(data)
+
+    def _in_chrome(self) -> bool:
+        return bool(self._chrome_stack or self._noise_stack or self._popup_stack)
+
+    @property
+    def login_wall(self) -> bool:
+        return self.main_password_input and self.main_text_chars < LOGIN_MAIN_TEXT_MAX
+
+    @property
+    def footer_text(self) -> str:
+        return re.sub(r"\s+", " ", "".join(self._footer_parts)).strip()
 
     def _close_open_cell(self) -> None:
         if self._row is not None and self._cell is not None:
@@ -955,13 +989,29 @@ def detect_soft_redirect(html_text: str, meaningful_len: int) -> tuple[str, str]
 # --- allowlist / SSRF guards ----------------------------------------------
 
 
+# Registered 공식 후보 domains, read once per fetch_page call (see fetch_page);
+# None outside a call, which reads the DB each time.
+_call_approved = threading.local()
+
+
+def _approved_domains() -> set[str]:
+    cached = getattr(_call_approved, "domains", None)
+    if cached is not None:
+        return cached
+    try:
+        return set(cache_store.list_approved_domains())
+    except Exception:
+        logger.exception("승인된 도메인 조회 실패")
+        return set()
+
+
 def get_allowed_domains() -> set[str]:
     allowed = {d.lower() for d in DEFAULT_ALLOW}
     for d in os.environ.get("ALLOWED_DOMAINS", "").split(","):
         d = d.strip().lower()
         if d:
             allowed.add(d)
-    return allowed
+    return allowed | _approved_domains()
 
 
 def is_domain_allowed(hostname: str, allowed: set[str]) -> bool:
@@ -969,21 +1019,7 @@ def is_domain_allowed(hostname: str, allowed: set[str]) -> bool:
     return any(hostname == a or hostname.endswith("." + a) for a in allowed)
 
 
-# Korean second-level public-suffix labels where the registrable domain is
-# the label in front of them (e.g. "q-net.or.kr", not "or.kr"). Not a full
-# public-suffix-list implementation — good enough to scope same-domain
-# navigation for source_type="user"/"search" without a PSL dependency.
-KR_SLD_SUFFIXES = {"co.kr", "or.kr", "go.kr", "ac.kr", "ne.kr", "pe.kr", "re.kr", "ms.kr", "hs.kr", "es.kr"}
-
-
-def derive_base_domain(hostname: str) -> str:
-    labels = (hostname or "").lower().split(".")
-    if len(labels) <= 2:
-        return ".".join(labels)
-    last_two = ".".join(labels[-2:])
-    if last_two in KR_SLD_SUFFIXES:
-        return ".".join(labels[-3:])
-    return last_two
+derive_base_domain = _official.derive_base_domain
 
 
 # Friendly default 보관함 시험명 per base domain, used only when a /fetch
@@ -1184,7 +1220,7 @@ def _fetch_static(
                 None, current_url, redirected, "",
             )
 
-        req = urllib.request.Request(current_url, headers={"User-Agent": USER_AGENT})
+        req = urllib.request.Request(current_url, headers=REQUEST_HEADERS)
         _polite_wait(current_url)
         try:
             resp = opener.open(req, timeout=_timeout())
@@ -1200,6 +1236,11 @@ def _fetch_static(
                 http_redirects_used += 1
                 redirected = True
                 continue
+            if e.code in (401, 403):
+                return (
+                    _result("로그인 필요", original_url, f"접근 권한이 필요합니다 (HTTP {e.code})", verified_official=verified(current_url)),
+                    None, current_url, redirected, "",
+                )
             reason = f"HTTP 오류 (status={e.code})"
             return None, None, current_url, redirected, reason
         except TimeoutError:
@@ -1230,11 +1271,8 @@ def _fetch_static(
                 html_text = body.decode("utf-8", errors="replace")
 
         page = parse_page(html_text)
-        if page.has_password_input:
-            return (
-                _result("로그인 필요", original_url, "로그인 폼이 감지됐습니다", verified_official=verified(current_url)),
-                None, current_url, redirected, "",
-            )
+        # page.login_wall is judged by the caller, after event extraction:
+        # a page that yields any schedule event is never a login wall.
 
         meaningful_len = (
             len(re.sub(r"\s+", "", page.get_text()))
@@ -1353,7 +1391,7 @@ def _fetch_plain_bytes(
     if validate_url_or_reason(url, allowed_override) is not None:
         return None
     _polite_wait(url)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method=http_method)
+    req = urllib.request.Request(url, headers=REQUEST_HEADERS, method=http_method)
     try:
         with urllib.request.urlopen(req, timeout=_timeout()) as resp:
             body = resp.read(max_bytes + 1)
@@ -1392,35 +1430,14 @@ HOME_WORDS = ("홈페이지", "메인", "바로가기", "home", "main")
 HOME_URL_RE = re.compile(r"/(?:main|index|home)[^/]*$|/main/", re.IGNORECASE)
 MENU_LINK_MAX_CHARS = 12
 
-# Exam-name aliases (both directions) so "TOEIC" also matches "토익" etc.
-EXAM_ALIASES = {
-    "토익": "toeic", "텝스": "teps", "오픽": "opic", "토픽": "topik", "제이엘피티": "jlpt",
-    "컴활": "컴퓨터활용능력", "한국사": "한국사능력검정", "한자": "한자능력검정", "큐넷": "q-net",
-    "sqld": "sql개발자", "sqlp": "sql전문가", "adsp": "데이터분석준전문가", "adp": "데이터분석전문가",
-    "dasp": "데이터아키텍처준전문가", "dap": "데이터아키텍처전문가",
-}
-
-
 def _norm(s: str | None) -> str:
     return re.sub(r"\s+", "", s or "").lower()
 
 
-def exam_token_sets(exam_name: str | None) -> list[set[str]]:
-    """One set of acceptable spellings per whitespace-separated token of
-    exam_name; an event matches when every token matches."""
-    if not exam_name:
-        return []
-    out = []
-    for tok in exam_name.split():
-        t = _norm(tok)
-        if not t:
-            continue
-        alts = {t}
-        for a, b in EXAM_ALIASES.items():
-            if t == a or t == b or t.startswith(a) or t.startswith(b):
-                alts |= {a, b}
-        out.append(alts)
-    return out
+# Exam-name aliases and label kinds live in official.py (shared with approve_domain.py).
+EXAM_ALIASES = _official.EXAM_ALIASES
+exam_token_sets = _official.exam_token_sets
+_label_kind = _official.label_kind
 
 
 def _tokens_match(hay: str, token_sets: list[set[str]]) -> bool:
@@ -1462,26 +1479,6 @@ def is_attachment_link(text: str, url: str) -> bool:
 
 
 # --- assessing one page's events ------------------------------------------
-
-EXAM_LABEL_RE = re.compile(r"시험일|시험날짜|응시일|시행일|시험기간|examdate|testdate", re.IGNORECASE)
-# "필기시험", "실기시험", "정기시험", "시험(1차)": a label that IS the exam
-# (ends in 시험) — unless it is about registration or results.
-EXAM_NOUN_RE = re.compile(r"시험(?:$|\(|\d|차)|시행$")
-REGISTRATION_LABEL_RE = re.compile(r"접수|원서|신청|registration", re.IGNORECASE)
-RESULT_LABEL_RE = re.compile(r"발표|결과|성적|합격")
-
-
-def _label_kind(label: str) -> set[str]:
-    label = _norm(label)
-    kinds = set()
-    if label and EXAM_LABEL_RE.search(label):
-        kinds.add("exam")
-    elif label and EXAM_NOUN_RE.search(label) and not REGISTRATION_LABEL_RE.search(label) and not RESULT_LABEL_RE.search(label):
-        kinds.add("exam")
-    if label and REGISTRATION_LABEL_RE.search(label):
-        kinds.add("registration")
-    return kinds
-
 
 def _event_date(ev: dict) -> date | None:
     return _dates.iso_to_date(ev.get("end")) or _dates.iso_to_date(ev.get("start"))
@@ -1575,7 +1572,12 @@ class _Explorer:
     every page's assessment so the best one can be returned."""
 
     def __init__(self, url: str, original_url: str, exam_name: str | None,
-                 allowed: set[str], allowed_override: set[str] | None, today: date):
+                 allowed: set[str], allowed_override: set[str] | None, today: date,
+                 search_rank: int | None = None):
+        self.search_rank = search_rank
+        # official_score of a non-allowlisted start site, set from its first
+        # readable page: {"domain", "score", "reasons", "likely"}.
+        self.official: dict | None = None
         self.start_url = url
         self.original_url = original_url
         self.exam_name = exam_name
@@ -1595,6 +1597,50 @@ class _Explorer:
         self.learned_state: str | None = None
 
     # -- helpers --
+    def is_official(self, host: str) -> bool:
+        """Official-grade parsing/exploration: allowlisted, .go.kr, or a
+        "likely" start site. Saving (보관함/학습 경로) still checks
+        is_verified_official only."""
+        if is_verified_official(host):
+            return True
+        o = self.official
+        return bool(o and o["likely"] and derive_base_domain(host) == o["domain"])
+
+    def verified_value(self, host: str) -> bool | str:
+        if is_verified_official(host):
+            return True
+        return "likely" if self.is_official(host) else False
+
+    def score_official(self, page, final_url: str) -> None:
+        host = urllib.parse.urlsplit(final_url).hostname or ""
+        if self.official is not None or page is None or is_verified_official(host):
+            return
+        domain = derive_base_domain(host)
+        try:
+            linked = cache_store.is_linked_from_official(domain)
+        except Exception:
+            linked = False
+        score, reasons = _official.official_score(
+            host, self.tokens, page.page_title, page.footer_text, page.links, self.search_rank, linked)
+        self.official = {"domain": domain, "score": score, "reasons": reasons, "title": page.page_title,
+                         "likely": score >= _official.LIKELY_THRESHOLD}
+
+    def note_official_links(self, page, final_url: str) -> None:
+        """Remember external domains an allowlisted/.go.kr page links to."""
+        host = urllib.parse.urlsplit(final_url).hostname or ""
+        if page is None or not is_verified_official(host):
+            return
+        src = derive_base_domain(host)
+        targets = set()
+        for link in page.links[:300]:
+            h = urllib.parse.urlsplit(urllib.parse.urljoin(final_url, link.get("href") or "")).hostname
+            if h and derive_base_domain(h) != src and not is_verified_official(h):
+                targets.add(derive_base_domain(h))
+        try:
+            cache_store.record_official_links(src, targets)
+        except Exception:
+            logger.exception("공식 링크 기록 실패")
+
     def remaining(self) -> float:
         return self.deadline - time.monotonic()
 
@@ -1658,7 +1704,7 @@ class _Explorer:
         if validate_url_or_reason(url, self.allowed_override) is not None:
             return None
         _polite_wait(url)
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        req = urllib.request.Request(url, headers=REQUEST_HEADERS)
         try:
             with urllib.request.urlopen(req, timeout=_timeout()) as resp:
                 final = resp.geturl()
@@ -1675,7 +1721,7 @@ class _Explorer:
         if not text:
             return {"url": url, "final_url": url, "method": kind, "events": [], "score": 0,
                     "image_only": image_only, "page": None}
-        verified = is_verified_official(urllib.parse.urlsplit(url).hostname or "")
+        verified = self.is_official(urllib.parse.urlsplit(url).hostname or "")
         lines = [("", re.sub(r"\s+", " ", ln).strip()) for ln in text.split("\n")]
         lines = [ln for ln in lines if ln[1]]
         events = dedup_events(extract_line_events(lines, self.spans_fn(verified)))
@@ -1702,7 +1748,9 @@ class _Explorer:
                 self.pages.append(rec)
                 return rec
 
-        verified = is_verified_official(urllib.parse.urlsplit(final_url).hostname or "")
+        self.score_official(page, final_url)
+        self.note_official_links(page, final_url)
+        verified = self.is_official(urllib.parse.urlsplit(final_url).hostname or "")
         spans = self.spans_fn(verified)
         best_rec = None
         if page is not None:
@@ -1716,14 +1764,17 @@ class _Explorer:
             and (best_rec is None or not best_rec["usable"])
         )
         link_page, link_base = page, final_url
+        login_wall = bool(page and page.login_wall)
         if need_headless:
             hl = _headless.render_and_sniff(
                 final_url, self.allowed, timeout_s=int(max(5, min(HEADLESS_TIMEOUT_S, self.remaining() - 3))),
             )
             if hl is not None:
-                h_verified = is_verified_official(urllib.parse.urlsplit(hl.final_url).hostname or "")
-                h_spans = self.spans_fn(h_verified)
                 hpage = parse_page(hl.html) if hl.html else None
+                login_wall = login_wall or bool(hpage and hpage.login_wall)
+                self.score_official(hpage, hl.final_url)
+                h_verified = self.is_official(urllib.parse.urlsplit(hl.final_url).hostname or "")
+                h_spans = self.spans_fn(h_verified)
                 found = []
                 if hpage is not None:
                     h_events, _ = _extract_events_from_page(hpage, h_spans)
@@ -1763,6 +1814,12 @@ class _Explorer:
                     if best_rec is None or rec["score"] > best_rec["score"]:
                         best_rec = rec
 
+        # Judged only now: a JS shell whose static HTML is just a login box
+        # may still render a schedule in headless.
+        if login_wall and not (best_rec and best_rec["events"]):
+            return {"hard_terminal": _result(
+                "로그인 필요", self.original_url, "로그인 폼이 감지됐습니다",
+                verified_official=self.verified_value(urllib.parse.urlsplit(final_url).hostname or ""))}
         if best_rec is None:
             best_rec = {"url": url, "final_url": final_url, "method": "", "events": [], "score": 0,
                         "page": link_page, "reason": reason}
@@ -1893,30 +1950,99 @@ def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool,
     cache_store.save_learned_route(exam_name, url, method, hostname)
 
 
-def fetch_page(url, source_type: str | None = None, exam_name: str | None = None) -> dict:
+def fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
+               search_rank: int | None = None, retry: bool = False) -> dict:
+    """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
+    a failure isn't counted again; a full success still resolves it."""
+    _call_approved.domains = _approved_domains()
     try:
-        return _fetch_page(url, source_type, exam_name)
+        result = _fetch_page(url, source_type, exam_name, search_rank)
+        _record_outcome(url, exam_name, result, retry)
+        return result
     finally:
         _call_deadline.at = None
+        _call_approved.domains = None
 
 
-def _fetch_page(url, source_type: str | None = None, exam_name: str | None = None) -> dict:
+def _track_candidate_success(ex: "_Explorer", final_host: str, exam_name: str | None, events: list[dict]) -> None:
+    """공식 후보 bookkeeping: a likely (non-denylisted) domain, or one
+    already registered, gets a success day and its dates (for the daily
+    cross-source check in approve_domain.py --auto)."""
+    domain = derive_base_domain(final_host)
+    try:
+        if ex.verified_value(final_host) == "likely":
+            o = ex.official
+            if _official.is_denied(final_host, o["title"]):
+                return
+            score, reasons, title = o["score"], o["reasons"], o["title"]
+        else:
+            row = cache_store.get_official_candidate(domain)
+            if not row or not row["approved_at"] or row["revoked_at"]:
+                return
+            score, reasons, title = row["score"], [r for r in row["reasons"].split("; ") if r], row["title"]
+        dated = [{**e, "start": _cache_date(e.get("start")), "end": _cache_date(e.get("end"))} for e in events]
+        cache_store.record_official_success(domain, exam_name or "", score, reasons, title, dated)
+    except Exception:
+        logger.exception("공식 후보 기록 실패")
+
+
+def _failure_cause(result: dict) -> str | None:
+    status = result.get("상태")
+    if status in ("읽을 수 없음", "로그인 필요"):
+        return f"{status}: {result.get('message', '')}".rstrip(": ")
+    if status == "읽음":
+        if result.get("exam_matched") is False:
+            return "exam_matched=false"
+        if result.get("complete") is False:
+            return "complete=false"
+    return None
+
+
+def _record_outcome(url, exam_name, result: dict, retry: bool = False) -> None:
+    """실패 사례 bookkeeping (and clearing it on a later full success).
+    Pre-request failures (success=false) aren't recorded. A retry stamps
+    last_retry instead of counting the failure again."""
+    if not isinstance(url, str):
+        return
+    name = exam_name.strip() if isinstance(exam_name, str) else ""
+    try:
+        if retry:
+            cache_store.mark_fetch_retry(name, url)
+        if not result.get("success"):
+            return
+        cause = _failure_cause(result)
+        if cause:
+            if not retry:
+                cache_store.record_fetch_failure(name, url, result.get("final_url") or url, cause)
+            if cause != "complete=false":  # an incomplete-but-read page isn't the site failing
+                cache_store.record_official_failure(derive_base_domain(urllib.parse.urlsplit(url).hostname or ""))
+        else:
+            cache_store.resolve_fetch_failure(name, url)
+    except Exception:
+        logger.exception("실패 사례 기록 실패")
+
+
+def _fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
+                search_rank: int | None = None) -> dict:
     if not isinstance(url, str) or not url.strip():
         return _fail("url 값이 올바르지 않습니다")
     if source_type is not None and source_type not in ("official", "user", "search"):
         return _fail("source_type 값이 올바르지 않습니다 (official, user 또는 search)")
     if exam_name is not None and not isinstance(exam_name, str):
         return _fail("exam_name 값이 올바르지 않습니다")
+    if search_rank is not None and (isinstance(search_rank, bool) or not isinstance(search_rank, int)):
+        return _fail("search_rank 값이 올바르지 않습니다")
     exam_name = exam_name.strip() if isinstance(exam_name, str) and exam_name.strip() else None
 
     start_url = normalize_url(url)
     today = datetime.now(KST).date()
 
-    # source_type="user"/"search": skip the configured allowlist but stay on
-    # the one site the caller asked for (https, private-IP block and login
-    # detection always apply).
-    if source_type in ("user", "search"):
-        initial_host = urllib.parse.urlsplit(start_url).hostname or ""
+    # source_type="user"/"search", or any start site not on the allowlist:
+    # skip the configured allowlist but stay on the one site the caller
+    # asked for (https, private-IP block and login detection always apply).
+    # Such a site is scored (official_score) and may become "likely".
+    initial_host = urllib.parse.urlsplit(start_url).hostname or ""
+    if source_type in ("user", "search") or not is_domain_allowed(initial_host, get_allowed_domains()):
         allowed_override: set[str] | None = {derive_base_domain(initial_host)} if initial_host else set()
     else:
         allowed_override = None
@@ -1927,7 +2053,13 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     if pre:
         return _fail(pre)
 
-    ex = _Explorer(start_url, url, exam_name, allowed, allowed_override, today)
+    ex = _Explorer(start_url, url, exam_name, allowed, allowed_override, today, search_rank)
+
+    def add_official(result: dict) -> dict:
+        if ex.official is not None:
+            result["official_score"] = ex.official["score"]
+            result["official_signals"] = ex.official["reasons"]
+        return result
 
     # Step 0: a learned route is simply the first page visited; if it is
     # already complete for this exam, nothing else is fetched.
@@ -1938,7 +2070,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     if not ex.done():
         hard = ex.explore()
         if hard is not None and not ex.best_page():
-            return hard
+            return add_official(hard)
 
     def record_status(complete: bool, final_url: str | None) -> None:
         host = urllib.parse.urlsplit(final_url or start_url).hostname or ""
@@ -1960,15 +2092,18 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
             message = "일정이 이미지로만 제공되어 읽을 수 없습니다 (PDF에 텍스트가 없음)"
         else:
             message = start_rec.get("reason") or "일정을 찾지 못했습니다"
-        fail_verified = is_verified_official(urllib.parse.urlsplit(start_rec.get("final_url") or start_url).hostname or "")
+        fail_verified = ex.verified_value(urllib.parse.urlsplit(start_rec.get("final_url") or start_url).hostname or "")
         result = _result("읽을 수 없음", url, message, links=ex.response_links(None), verified_official=fail_verified)
         result["complete"] = False
         result["visited"] = visited
         record_status(False, start_rec.get("final_url") or start_url)
-        return result
+        return add_official(result)
 
     final_url = best["final_url"]
-    verified = is_verified_official(urllib.parse.urlsplit(final_url).hostname or "")
+    final_host = urllib.parse.urlsplit(final_url).hostname or ""
+    verified = is_verified_official(final_host)
+    if best["exam_matched"]:
+        _track_candidate_success(ex, final_host, exam_name, best["events"])
     complete = bool(best["complete"])
     events = best["events"]
 
@@ -1984,8 +2119,9 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         "읽음", url, "",
         events=capped_events, total_events=total_events,
         links=[] if complete else ex.response_links(final_url),
-        verified_official=verified,
+        verified_official=ex.verified_value(final_host),
     )
+    add_official(result)
     result["method"] = best["method"]
     result["complete"] = complete
     if exam_name:
@@ -2034,7 +2170,8 @@ class FetchHandler(BaseHTTPRequestHandler):
 
         logger.info("fetch request received")
         self._send_json(
-            200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"))
+            200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
+                            search_rank=data.get("search_rank"), retry=data.get("retry") is True)
         )
 
     def log_message(self, fmt: str, *args) -> None:

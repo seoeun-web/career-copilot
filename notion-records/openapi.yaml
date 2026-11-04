@@ -8,11 +8,15 @@ info:
     change-check notifications), and "학습 경로" (fetch-page's exam_name ->
     lightest-known-method shortcut table) are read-only here, in the same
     local SQLite store — never written by this tool or the model.
+    "공식 후보" (likely-official domains, and ones registered/revoked
+    by fetch-page's daily job) and "실패 사례" (fetch-page calls that ended
+    unreadable/login/incomplete/unmatched) are read-only too. The allowlist
+    cannot be changed through this tool.
     record_id/page_id from list_record may be passed back for updates.
     Titles in list_record output have [ ] replaced with 「 」 (safe as a
     markdown link label); passing such a title back (e.g. in page_path)
     still matches the original.
-  version: 4.6.0
+  version: 4.7.0
 servers:
   - url: http://host.docker.internal:8788
     description: notion-records server.py --serve, reachable from Dify's Docker containers.
@@ -181,13 +185,24 @@ paths:
               properties:
                 type:
                   type: string
-                  enum: ["일정", "노트", "페이지", "구분", "보관함", "변경 알림", "학습 경로"]
+                  enum: ["일정", "노트", "페이지", "구분", "보관함", "변경 알림", "학습 경로", "공식 후보", "실패 사례"]
                   description: >-
                     "구분": 파라미터 없이 일정 DB의 현재 구분 선택지 목록을
                     categories로 반환.
                     "학습 경로": 파라미터 없이 전체 목록 반환, 행마다
                     exam_name/url/method("html"|"json")/last_success/
                     fail_count (조회 전용).
+                    "공식 후보": 파라미터 없이, likely 도메인과 자동·수동
+                    등록/해제된 도메인 목록 — 행마다 domain/exam_name/
+                    score/reasons(점수 근거)/success_days/
+                    consecutive_failures/상태("후보"|"등록됨"|"해제됨")/
+                    source("auto"|"manual")/registered_at/
+                    registered_reasons/revoked_at/revoke_reason. 조회
+                    전용 — 허용 목록은 이 도구로 바꿀 수 없음.
+                    "실패 사례": 파라미터 없이, 횟수 많은 순 — 행마다
+                    exam_name/start_url/final_url/cause/count/last_seen/
+                    resolved_at, sites_yaml_후보(이후 같은 시험·주소가
+                    complete로 해결됨 = 회귀 세트 추가 후보).
                 page_path:
                   type: array
                   items: { type: string }

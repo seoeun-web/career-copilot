@@ -190,8 +190,14 @@ exam (or no exam_name was given), every labeled event is upserted into
   loopback / link-local address — checked on every request, redirect,
   frame, followed link, click destination, and every request headless
   makes (images/fonts/media and downloads blocked).
-- Login: a login-looking URL or a password field → `상태: "로그인 필요"` for
-  the start page; a followed link that hits one is skipped. login/member/
+- Login: `상태: "로그인 필요"` only when the start page redirects to a
+  login-looking URL, answers HTTP 401/403, or its main area is the login
+  form (a password field outside header/nav/aside/footer/popups AND under
+  `LOGIN_MAIN_TEXT_MAX` chars of main-area text outside forms) with no
+  schedule event extracted — judged after the headless step, so a JS shell
+  whose static HTML is only a login box still gets rendered first
+  (`tests/fixtures/js_shell_*.html`). A login box in the site chrome never counts. A
+  followed link that hits one is skipped. login/member/
   mypage links are never followed. Nothing is ever typed. The click
   fallback clicks only short elements naming a schedule page, and aborts
   any non-GET navigation (no form can be submitted).
@@ -201,15 +207,105 @@ exam (or no exam_name was given), every labeled event is upserted into
 
 ## source_type
 
-`"official"` (default) enforces the allowlist. `"user"`/`"search"` skip it
-for this call but stay on the same site as `url` (Korean-suffix-aware
+`"official"` (default): an allowlisted start site may follow links across
+the allowlist; any other start site stays on itself. `"user"`/`"search"`
+always stay on the same site as `url` (Korean-suffix-aware
 `derive_base_domain`), with every other guard unchanged.
-`verified_official` says whether the final page is allowlisted or `.go.kr`.
+`verified_official`: `true` (allowlisted incl. approved 공식 후보, or
+`.go.kr`), `"likely"`, or `false`. Requests send
+`Accept-Language: ko-KR` (headless: `locale="ko-KR"`) so bilingual sites
+serve their Korean labels.
+
+## Official score (`official.py`) and 공식 후보
+
+A start site that is neither allowlisted nor `.go.kr` gets
+`official_score` + `official_signals` from its first readable page: exam
+name's Latin spelling in the domain (+3), exam name in `<title>` (+2) /
+footer (+1), `.or.kr`/`.re.kr`/`.ac.kr` (+2), `search_rank` 1–3 (+2),
+linked from an allowlisted/`.go.kr` page fetch-page has read (+3, the
+`official_link` table), a 접수/일정 menu (+1); academy/blog/cafe/wiki/shop
+words in host or title, or a "N위" claim (−6), sales wording in the footer
+(−3), a domain unrelated to the exam (−2), a hyphen/digit-heavy look-alike
+domain (−2). At ≥5 (`LIKELY_THRESHOLD`) it is `verified_official:
+"likely"`: explored, headless, 2-digit years like an official site — but
+never written to 보관함, 학습 경로 or exam_status.
+
+Every matched success of a likely (non-denylisted) domain, or of a
+registered one, counts a distinct KST day and stores its dates
+(`official_candidate`, `candidate_event`); a failed fetch (읽을 수 없음, 로그인
+필요, exam_matched=false — not complete=false) bumps
+`consecutive_failures`, a success resets it. notion-records `list_record
+type="공식 후보"` shows candidates and registered/revoked domains,
+read-only.
+
+### Auto-registration (`approve_domain.py`, `config/`)
+
+`fetch-page-official.service` runs `approve_domain.py --auto` after every
+schedule-watch run (`OnSuccess=`/`OnFailure=`). A candidate is
+registered (`source="auto"`, `approved_at` = 등록일, reasons kept) when
+ALL of `config/official.yaml`'s `auto_register` hold: ≥3 distinct success
+days, `official_score` ≥ `min_score`, a verifying TLS certificate
+(insecure=false), and ≥1 date also seen in another source — a 보관함 row of
+the same exam from another domain, or Naver news results not on that
+domain (see "Comparing sources" below) — and it matches nothing in `config/denylist.txt` (host or
+title regexes: blogs, cafes, communities, academies/textbook sales,
+shops). A revoked domain is never re-registered automatically.
+
+A registered domain is revoked (`revoked_at`, `revoke_reason`) when its
+latest dates conflict with another source or after `revoke_after_failures` (3) consecutive failed
+fetches. For `probation_days` (14) after auto-registration it is saved to
+보관함 but schedule-watch doesn't edit Notion for it.
+
+```bash
+python3 approve_domain.py topcit.or.kr          # manual (source="manual")
+python3 approve_domain.py --revoke topcit.or.kr # reason "수동 해제"
+python3 approve_domain.py --list
+python3 tests/test_auto_register.py             # rule tests (scratch DB)
+```
+
+No HTTP API or Dify tool can change the allowlist. Every command first
+merges rows stored under a non-base host (`www.x` → `x`); domains given on
+the command line are normalized the same way (`official.derive_base_domain`).
+
+### Comparing sources (`official.compare_sources`)
+
+Both sides are turned into date points of one kind each — 시험일, 접수
+시작, 접수 마감 (a registration range gives both), 발표 — and only points of
+the same exam (`same_exam`: aliases included, both names must cover each
+other, so TOEIC ≠ TOEIC 스피킹) and the same kind are compared: same date =
+match; same 회차 (제N회 in row/group/label), different date = conflict;
+no 회차 on either side: the two nearest future dates of that kind within
+±3 days count as the same 회차 (different = conflict); anything else is
+incomparable.
+
+## Weekly report (`weekly_report.py`)
+
+`weekly-report.timer` (Mondays 08:10) writes
+`tools/data/reports/weekly-YYYY-MM-DD.json` + `.md` (600, dir 700): period,
+auto-registered domains + reasons, revoked domains + reason, the 5
+unresolved 실패 사례 retried longest ago, retried now, this week's resolved count, and the latest
+daily regression run (`data/regression_last_run.json` from
+`run_sites.py --record`). It adds one 변경 알림 line ("[주간 점검] 새 보고서가
+있습니다 — 오른쪽 패널에서 확인"). notion-records serves them read-only at
+`GET /reports` and `GET /reports/YYYY-MM-DD` (CORS: localhost:8080 /
+127.0.0.1:8080 only; not in the Dify schema) for `~/index.html`'s 작업
+보고서 panel.
+
+## 실패 사례
+
+Every `/fetch` that ends 읽을 수 없음, 로그인 필요, `complete: false` or
+`exam_matched: false` is upserted into `fetch_failure` by (exam_name,
+start url) — repeats only bump `count`. A call with `"retry": true` (the
+regression run / weekly report re-check) never bumps it, only stamps
+`last_retry`; retries pick the 5 unresolved cases retried longest ago; a later complete, matched call for
+the same pair sets `resolved_at`. notion-records `list_record
+type="실패 사례"` lists them; `sites_yaml_후보: true` marks resolved ones.
 
 ## Response shape
 
 `{"success": true, "상태": "읽음"|"로그인 필요"|"읽을 수 없음", "source",
 "fetchedAt", "events": [...≤15], "total_events", "verified_official",
+"official_score"/"official_signals" (non-allowlisted start site),
 "method", "complete", "exam_matched" (with exam_name), "final_url" (when
 not `url`), "learned_from" (when the learned route won), "visited":
 [{"url", "score"}…≤8], "links" (only when not complete: ≤8 schedule-related
@@ -232,7 +328,14 @@ visited, seconds, response KB.
 .venv/bin/python3 tests/run_sites.py --fresh    # in-process, empty DB: exploration from scratch
 .venv/bin/python3 tests/run_sites.py --only HSK # name substring, repeatable
 .venv/bin/python3 tests/run_sites.py --record   # log pass/fail flips to 변경 알림
+.venv/bin/python3 tests/run_sites.py --no-failures  # skip the 실패 사례 retry
+python3 tests/test_login.py && python3 tests/test_failure_cause.py \
+  && python3 tests/test_auto_register.py && python3 official.py  # rule self-checks
 ```
+
+After the sites, the 5 unresolved 실패 사례 retried longest ago (not
+already in sites.yaml) are retried with `"retry": true`; one that now passes with `complete: true` is marked resolved
+and shown as a sites.yaml 후보.
 
 Daily: `schedule-watch.service` triggers `fetch-page-regression.service`
 (`OnSuccess=`/`OnFailure=`), which runs `--record` against the server and

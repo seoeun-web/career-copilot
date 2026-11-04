@@ -969,6 +969,40 @@ def list_learned_routes_response() -> dict:
     return result
 
 
+def _rows_response(rows: list[dict]) -> dict:
+    result = {"success": True, "총건수": len(rows), "rows": rows}
+    if not rows:
+        result["message"] = "저장된 기록 없음"
+    return result
+
+
+def list_official_candidates_response() -> dict:
+    """fetch-page's 공식 후보 and registered/revoked domains — read-only.
+    The allowlist changes only through approve_domain.py (shell, or its
+    daily --auto run); there is no write path here."""
+    def split(x):
+        return [r for r in (x or "").split("; ") if r]
+
+    return _rows_response([
+        {"domain": r["domain"], "exam_name": r["exam_name"], "score": r["score"], "reasons": split(r["reasons"]),
+         "success_days": r["success_days"], "last_success_day": r["last_success_day"],
+         "consecutive_failures": r["consecutive_failures"],
+         "상태": "해제됨" if r["revoked_at"] else ("등록됨" if r["approved_at"] else "후보"),
+         "source": r["source"], "registered_at": r["approved_at"], "registered_reasons": split(r["approve_reasons"]),
+         "revoked_at": r["revoked_at"], "revoke_reason": r["revoke_reason"]}
+        for r in cache_store.list_official_candidates(include_all=True)
+    ])
+
+
+def list_fetch_failures_response() -> dict:
+    return _rows_response([
+        {"exam_name": r["exam_name"], "start_url": r["start_url"], "final_url": r["final_url"],
+         "cause": r["cause"], "count": r["count"], "last_seen": r["last_seen"],
+         "resolved_at": r["resolved_at"], "sites_yaml_후보": r["resolved_at"] is not None}
+        for r in cache_store.list_fetch_failures()
+    ])
+
+
 # --- notes (노트) path resolution -------------------------------------------
 
 
@@ -1288,14 +1322,100 @@ def list_record(data: dict) -> dict:
     if rtype == "학습 경로":
         return list_learned_routes_response()
 
-    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지, 구분, 보관함, 변경 알림, 학습 경로)")
+    if rtype == "공식 후보":
+        return list_official_candidates_response()
+
+    if rtype == "실패 사례":
+        return list_fetch_failures_response()
+
+    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지, 구분, 보관함, 변경 알림, 학습 경로, 공식 후보, 실패 사례)")
 
 
 # --- HTTP server --------------------------------------------------------
 
 
+# Weekly 점검 reports (fetch-page/weekly_report.py), served read-only to
+# index.html's 작업 보고서 panel — not part of the Dify tool schema.
+REPORTS_DIR = os.environ.get(
+    "REPORTS_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "reports"))
+REPORT_CORS_ORIGINS = {"http://localhost:8080", "http://127.0.0.1:8080"}
+REPORT_DATE_RE = re.compile(r"^/reports/(\d{4}-\d{2}-\d{2})$")
+
+
+def list_reports() -> dict:
+    """Newest first: date + one-line summary of every weekly-*.json."""
+    out = []
+    try:
+        names = sorted((n for n in os.listdir(REPORTS_DIR) if re.fullmatch(r"weekly-\d{4}-\d{2}-\d{2}\.json", n)),
+                       reverse=True)
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            with open(os.path.join(REPORTS_DIR, n), encoding="utf-8") as f:
+                summary = json.load(f).get("summary", "")
+        except (OSError, ValueError):
+            continue
+        out.append({"date": n[len("weekly-"):-len(".json")], "summary": summary})
+    return {"success": True, "reports": out}
+
+
+def read_report(day: str) -> dict | None:
+    """day is already YYYY-MM-DD (REPORT_DATE_RE), so the path can't escape REPORTS_DIR."""
+    base = os.path.join(REPORTS_DIR, f"weekly-{day}")
+    try:
+        with open(base + ".json", encoding="utf-8") as f:
+            report = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(base + ".md", encoding="utf-8") as f:
+            markdown = f.read()
+    except OSError:
+        markdown = ""
+    return {"success": True, "report": report, "markdown": markdown}
+
+
 class RecordHandler(BaseHTTPRequestHandler):
     server_version = "NotionRecordsTool/1.0"
+
+    def _cors(self) -> None:
+        origin = self.headers.get("Origin")
+        if origin in REPORT_CORS_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET")
+        self.send_header("Vary", "Origin")
+
+    def _send_report_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        path = urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
+        if path == "/reports":
+            self._send_report_json(200, list_reports())
+            return
+        m = REPORT_DATE_RE.match(path)
+        if m:
+            r = read_report(m.group(1))
+            if r is None:
+                self._send_report_json(404, {"success": False, "message": "보고서가 없습니다"})
+            else:
+                self._send_report_json(200, r)
+            return
+        self._send_report_json(404, {"success": False, "message": "지원하지 않는 경로입니다"})
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

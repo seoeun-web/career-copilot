@@ -89,6 +89,7 @@ def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15) -
                         "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
                     ),
                     accept_downloads=False,
+                    locale="ko-KR",
                 )
                 context.set_default_timeout(timeout_s * 1000)
 
@@ -212,6 +213,7 @@ def click_discover(url: str, allowed_domains: set[str], timeout_s: int = 60) -> 
                         "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
                     ),
                     accept_downloads=False,
+                    locale="ko-KR",
                 )
                 context.set_default_timeout(8000)
 
