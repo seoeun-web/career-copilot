@@ -1,0 +1,38 @@
+{
+  "id": "weekly-plan",
+  "name": "주간 계획",
+  "description": "이번 주 할 일을 요일 보드와 달력으로 나누고, 주말에 돌아봐요.",
+  "icon": "🗂️",
+  "inputs": [
+    {"name": "week_start", "label": "주 시작일", "required": true, "type": "date"},
+    {"name": "focus", "label": "이번 주 집중할 것", "required": false}
+  ],
+  "page": {
+    "title": "{week_start} 주간 계획",
+    "blocks": [
+      {"callout": "이번 주 집중: {focus}"},
+      {"h2": "할 일"},
+      {"database": "tasks"},
+      {"h2": "돌아보기"},
+      {"todo": "계획한 일 중 끝낸 것 확인"},
+      {"p": ""}
+    ]
+  },
+  "databases": [
+    {
+      "key": "tasks",
+      "title": "할 일",
+      "properties": {
+        "할 일": {"type": "title"},
+        "요일": {"type": "select", "options": ["월", "화", "수", "목", "금", "토", "일"]},
+        "날짜": {"type": "date"},
+        "우선순위": {"type": "select", "options": ["높음", "보통", "낮음"]},
+        "완료": {"type": "checkbox"}
+      },
+      "views": [
+        {"name": "요일 보드", "type": "board", "group_by": "요일"},
+        {"name": "달력", "type": "calendar", "date_property": "날짜"}
+      ]
+    }
+  ]
+}

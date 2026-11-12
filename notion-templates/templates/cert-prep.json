@@ -1,0 +1,53 @@
+{
+  "id": "cert-prep",
+  "name": "자격증 준비",
+  "description": "시험일, 과목별 진도, 학습 계획(달력·보드)과 오답 노트를 한 페이지에서 관리해요.",
+  "icon": "📘",
+  "inputs": [
+    {"name": "exam_name", "label": "자격증 이름", "required": true},
+    {"name": "exam_date", "label": "시험일", "required": false, "type": "date"},
+    {"name": "goal", "label": "목표", "required": false}
+  ],
+  "page": {
+    "title": "{exam_name} 준비",
+    "blocks": [
+      {"callout": "목표: {goal}"},
+      {"h2": "시험 정보"},
+      {"bullet": "시험일: {exam_date}"},
+      {"h2": "과목"},
+      {"database": "subjects"},
+      {"h2": "학습 계획"},
+      {"database": "plan"},
+      {"h2": "오답 노트"},
+      {"p": ""}
+    ]
+  },
+  "databases": [
+    {
+      "key": "subjects",
+      "title": "과목",
+      "properties": {
+        "과목": {"type": "title"},
+        "진도": {"type": "select", "options": ["시작 전", "공부 중", "복습", "완료"]},
+        "자신감": {"type": "select", "options": ["낮음", "보통", "높음"]}
+      },
+      "views": [{"name": "진도 보드", "type": "board", "group_by": "진도"}]
+    },
+    {
+      "key": "plan",
+      "title": "학습 계획",
+      "properties": {
+        "할 일": {"type": "title"},
+        "날짜": {"type": "date"},
+        "상태": {"type": "select", "options": ["예정", "진행 중", "완료"]},
+        "완료": {"type": "checkbox"},
+        "과목": {"type": "relation", "database": "subjects"}
+      },
+      "views": [
+        {"name": "달력", "type": "calendar", "date_property": "날짜"},
+        {"name": "보드", "type": "board", "group_by": "상태"}
+      ],
+      "rows": [{"할 일": "{exam_name} 시험", "날짜": "{exam_date}", "상태": "예정"}]
+    }
+  ]
+}
