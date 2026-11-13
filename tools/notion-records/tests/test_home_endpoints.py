@@ -11,7 +11,7 @@ tmp = tempfile.mkdtemp(prefix="nr-home-")
 os.environ["HOME_DATA_DIR"] = tmp
 os.environ["SCHEDULE_CACHE_DB_PATH"] = os.path.join(tmp, "c.db")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import server as S  # noqa: E402
+import dashboard as S  # noqa: E402  (the /home endpoints live here)
 
 status, body = S.home_payload()
 assert status == 404 and body["refresh_left"] == 3 and body["interests"]["effective"] == []

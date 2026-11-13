@@ -103,3 +103,7 @@ def extract_page_id_from_url(url: str | None) -> str | None:
         return None
     hexid = m.group(1).lower()
     return f"{hexid[0:8]}-{hexid[8:12]}-{hexid[12:16]}-{hexid[16:20]}-{hexid[20:32]}"
+
+
+def fallback_page_url(page_id: str) -> str:
+    return f"https://www.notion.so/{page_id.replace('-', '')}"
