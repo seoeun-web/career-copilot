@@ -1,0 +1,18 @@
+# secrets
+.env
+.env.*
+*.key
+*.pem
+# databases / runtime data (tools/data holds schedule_cache.db, home.json, reports, backups)
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+tools/data/
+# caches / environments
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.cache/
+*.log
