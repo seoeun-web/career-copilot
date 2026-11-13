@@ -4,10 +4,10 @@
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import run_sites  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import regression  # noqa: E402
 
-K = run_sites.failure_kind
+K = regression.failure_kind
 assert K("요청 실패: 도메인을 확인할 수 없습니다") == "DNS 실패"
 assert K("<urlopen error [Errno -3] Temporary failure in name resolution>") == "DNS 실패"
 assert K("읽을 수 없음: 요청 시간이 초과되었습니다") == "시간 초과"
@@ -39,7 +39,7 @@ NOT_FOUND = {"success": True, "상태": "읽을 수 없음", "message": "HTTP �
 # DNS fails on 2+ different hosts at once → 점검 불가, last_retry not stamped (stays first in the queue).
 s = FakeStore(["https://a.or.kr/", "https://b.or.kr/x", "https://c.or.kr/"])
 res = {"https://a.or.kr/": DNS, "https://b.or.kr/x": DNS, "https://c.or.kr/": NOT_FOUND}
-out = run_sites.retry_failures(s, [], lambda u, e, retry=False: (res[u], 0), "2026-11-11")
+out = regression.retry_failures(s, [], lambda u, e, retry=False: (res[u], 0), "2026-11-11")
 assert [o["unverifiable"] for o in out] == [True, True, False], out
 assert [o["kind"] for o in out] == ["DNS 실패", "DNS 실패", "4xx"], out
 assert s.stamped == ["https://c.or.kr/"], s.stamped
@@ -47,25 +47,25 @@ assert s.stamped == ["https://c.or.kr/"], s.stamped
 # Retry that now reads the right exam with nothing upcoming → resolved as 정상, not a failure.
 s = FakeStore(["https://n.or.kr/"])
 none = {"success": True, "상태": "읽음", "exam_matched": True, "complete": False, "status": "다가오는 일정 없음", "events": []}
-out = run_sites.retry_failures(s, [], lambda u, e, retry=False: (none, 0), "2026-11-11")
+out = regression.retry_failures(s, [], lambda u, e, retry=False: (none, 0), "2026-11-11")
 assert out[0]["now"] == "정상: 다가오는 일정 없음" and s.resolved == ["https://n.or.kr/"], (out, s.resolved)
 assert not out[0]["sites_yaml_후보"]
 
 # Two DNS failures on the same host are one site, not an environment problem.
 s = FakeStore(["https://a.or.kr/", "https://a.or.kr/y"])
-out = run_sites.retry_failures(s, [], lambda u, e, retry=False: (DNS, 0), "2026-11-11")
+out = regression.retry_failures(s, [], lambda u, e, retry=False: (DNS, 0), "2026-11-11")
 assert not any(o["unverifiable"] for o in out) and len(s.stamped) == 2, (out, s.stamped)
 
 # Regression rows: local server down for every site → 점검 불가.
 rows = [{"name": n, "ok": False, "why": "호출 실패: <urlopen error [Errno 111] Connection refused>"} for n in ("A", "B")]
 rows.append({"name": "C", "ok": True, "why": ""})
-run_sites.mark_unverifiable(rows, "why", "name")
+regression.mark_unverifiable(rows, "why", "name")
 assert [r["unverifiable"] for r in rows] == [True, True, False] and rows[2]["kind"] is None, rows
 
 # An "unavailable" site whose call failed reports the call error (so it can be 점검 불가), not "returned a schedule".
 down = {"success": False, "message": "호출 실패: <urlopen error [Errno 111] Connection refused>"}
-assert run_sites.judge(down, {"unavailable": True}, "2026-11-11") == (False, down["message"])
-assert run_sites.judge({"success": True, "상태": "읽을 수 없음"}, {"unavailable": True}, "2026-11-11") == (True, "")
+assert regression.judge(down, {"unavailable": True}, "2026-11-11") == (False, down["message"])
+assert regression.judge({"success": True, "상태": "읽을 수 없음"}, {"unavailable": True}, "2026-11-11") == (True, "")
 
 print("ok")
 

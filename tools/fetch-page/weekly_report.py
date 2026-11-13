@@ -26,7 +26,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS_DIR)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "tests"))
 import schedule_cache_store as store  # noqa: E402
 
 REPORT_DIR = os.path.join(TOOLS_DIR, "data", "reports")
@@ -71,15 +70,15 @@ def build(today, retry: bool = True) -> dict:
     since, until = start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")
     changes = store.list_official_changes(since, until)
 
-    import run_sites  # noqa: E402
+    import regression  # noqa: E402
 
     retried = []
     if retry:
         import server  # noqa: E402  (fetch-page, in-process, real DB)
 
-        sites = run_sites.load_sites(os.path.join(HERE, "tests", "sites.yaml"))
+        sites = regression.load_sites(os.path.join(HERE, "tests", "sites.yaml"))
         call = lambda u, e, retry=False: (server.fetch_page(u, exam_name=e, retry=retry), 0)  # noqa: E731
-        retried = run_sites.retry_failures(store, sites, call, today.isoformat())
+        retried = regression.retry_failures(store, sites, call, today.isoformat())
     else:
         retried = [{"exam_name": f["exam_name"], "start_url": f["start_url"], "count": f["count"], "cause": f["cause"],
                     "now": "재시도 안 함", "sites_yaml_후보": False, "kind": None, "unverifiable": False}
@@ -88,7 +87,7 @@ def build(today, retry: bool = True) -> dict:
     try:
         with open(os.path.join(TOOLS_DIR, "data", "regression_last_run.json"), encoding="utf-8") as f:
             reg = json.load(f)
-        rows = run_sites.mark_unverifiable(reg.get("rows", []), "why", "name")
+        rows = regression.mark_unverifiable(reg.get("rows", []), "why", "name")
         regression = {"ran_at": reg.get("ran_at"), "passed": sum(r["ok"] for r in rows), "total": len(rows),
                       "failed": [{"name": r["name"], "why": r["why"], "kind": r["kind"]}
                                  for r in rows if not r["ok"] and not r["unverifiable"]],
