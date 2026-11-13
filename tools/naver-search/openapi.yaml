@@ -1,0 +1,150 @@
+openapi: 3.1.0
+info:
+  title: Naver Search Tool
+  description: >-
+    Wraps the NAVER API HUB (Naver Cloud Platform) search API: web
+    documents (webkr), blog, and news. Pass `queries` (up to 3 similar
+    phrasings) to search more broadly: each is searched in parallel, results
+    are merged by link, and hits found by several queries come first.
+  version: 1.3.0
+servers:
+  - url: http://host.docker.internal:8789
+    description: naver-search server.py --serve, reachable from Dify's Docker containers.
+paths:
+  /search:
+    post:
+      operationId: naver_search
+      summary: Search Naver and return title/link/summary/domain per result
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query:
+                  type: string
+                  description: >-
+                    Search query text. Required unless `queries` is given
+                    (then ignored).
+                queries:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items: { type: string }
+                  description: >-
+                    1-3 similar phrasings of the same search (e.g. ["토익
+                    980점 후기", "TOEIC 고득점 공부법", "토익 900점대 독학"]).
+                    Searched in parallel; each query's results are filtered
+                    by the kind's usual rules (blog: relevance, 5 years;
+                    news: newest, 30 days, keyword relevance), merged by
+                    link (news: 언론사링크, plus near-duplicate titles), and
+                    at most 15 returned. Hits found by more queries come
+                    first; ties by best relevance rank (blog/web) or newest
+                    발행일 (news). Each result gets matched_query. Duplicate
+                    phrasings are dropped. display is ignored (web fetches
+                    30 per query).
+                kind:
+                  type: string
+                  enum: ["web", "blog", "news"]
+                  description: Search type. Defaults to "web".
+                display:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  description: >-
+                    kind="web" only — number of results to return.
+                    Defaults to 10. Ignored for kind="news"/"blog" (they
+                    always fetch 50 internally and return at most 15).
+                sort:
+                  type: string
+                  enum: ["date", "sim"]
+                  description: >-
+                    kind="news"/"blog" only. Default depends on kind:
+                    news → "date" (newest first), blog → "sim" (relevance).
+                days:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    kind="news"/"blog" only. Only items published within
+                    this many days are kept. Default depends on kind:
+                    news → 30, blog → 1825 (5 years).
+      responses:
+        "200":
+          description: >-
+            On success, the matched results. On failure (bad input,
+            unsupported kind, missing credentials, Naver API error),
+            `{"success": false, "message": "검색 실패: <reason>"}`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  query: { type: string, description: Single-query mode only. }
+                  queries:
+                    type: array
+                    items: { type: string }
+                    description: Multi-query mode only — the queries actually searched (deduplicated).
+                  검색어별:
+                    type: array
+                    description: >-
+                      Multi-query mode only — per query: 원본건수 (from
+                      Naver), 필터후건수 (after that kind's filters), 반환건수
+                      (how many returned results it found), and 오류 if that
+                      query alone failed (the others still count).
+                    items:
+                      type: object
+                      properties:
+                        query: { type: string }
+                        원본건수: { type: integer }
+                        필터후건수: { type: integer }
+                        반환건수: { type: integer }
+                        오류: { type: string }
+                  합친후건수:
+                    type: integer
+                    description: Multi-query mode only — distinct results after merging and dedup, before the 15 cap.
+                  kind: { type: string }
+                  sort:
+                    type: string
+                    description: kind="news"/"blog" only — the sort actually used ("date" or "sim").
+                  days:
+                    type: integer
+                    description: kind="news"/"blog" only — the day window actually used.
+                  원본건수:
+                    type: integer
+                    description: Single-query kind="news"/"blog" only — how many Naver returned before filtering (up to 50).
+                  필터후건수:
+                    type: integer
+                    description: >-
+                      Single-query kind="news"/"blog" only — how many passed the
+                      filters before the 15-result cap. news: days window,
+                      excluded domains, keyword relevance, link/near-
+                      duplicate-title dedup. blog: days window only.
+                      총건수 is min(필터후건수, 15).
+                  총건수: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      description: >-
+                        Always has 제목/링크/요약/도메인. kind="blog" adds
+                        작성일 (postdate, normalized to YYYY-MM-DD). kind="news" adds 발행일
+                        (normalized to YYYY-MM-DD) and 언론사링크
+                        (originallink, the publisher's own URL — 링크 may be
+                        a Naver-hosted copy).
+                      properties:
+                        제목: { type: string, description: "[ ] are replaced with 「 」 so the title is safe as a markdown link label." }
+                        링크: { type: string }
+                        요약: { type: string, description: "Cleaned description, capped at 80 chars (ends in … if cut)." }
+                        도메인: { type: string }
+                        작성일: { type: string, description: "blog only, YYYY-MM-DD" }
+                        발행일: { type: string, description: "news only, YYYY-MM-DD" }
+                        언론사링크: { type: string, description: "news only" }
+                        matched_query:
+                          type: array
+                          items: { type: string }
+                          description: Multi-query mode only — every query that found this result, in request order.
+                  message: { type: string }
+        "400":
+          description: Malformed request body.

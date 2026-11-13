@@ -1,0 +1,54 @@
+# Domains that are never 공식 후보 / never auto-registered.
+# One case-insensitive regex per line, matched against the hostname and the
+# start page's <title>. Lines starting with # are comments.
+
+# blogs / cafes / communities / wikis
+blog
+cafe
+tistory
+velog
+brunch\.co\.kr
+namu\.wiki
+wiki
+dcinside
+fmkorea
+theqoo
+ruliweb
+clien
+inven
+community
+커뮤니티
+갤러리
+블로그
+카페
+
+# academies / textbook & lecture sales
+academy
+hakwon
+학원
+교재
+인강
+강의
+hackers
+megastudy
+eduwill
+siwonschool
+ybmbooks
+yes24
+kyobobook
+aladin
+
+# shopping
+shop
+store
+mall
+coupang
+11st
+gmarket
+auction
+쇼핑
+
+# marketing / exam-prep content in a page title
+\d위
+기출문제
+족보

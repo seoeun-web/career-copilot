@@ -1,0 +1,39 @@
+{
+  "id": "project-retro",
+  "name": "프로젝트 회고",
+  "description": "Keep · Problem · Try로 돌아보고, 실행 항목을 담당자·기한과 함께 보드로 관리해요.",
+  "icon": "🔁",
+  "inputs": [
+    {"name": "project_name", "label": "프로젝트 이름", "required": true},
+    {"name": "period", "label": "기간", "required": false},
+    {"name": "members", "label": "참여한 사람", "required": false}
+  ],
+  "page": {
+    "title": "{project_name} 회고",
+    "blocks": [
+      {"callout": "기간: {period}"},
+      {"callout": "참여: {members}"},
+      {"h2": "잘한 점 (Keep)"},
+      {"bullet": ""},
+      {"h2": "아쉬운 점 (Problem)"},
+      {"bullet": ""},
+      {"h2": "시도할 점 (Try)"},
+      {"bullet": ""},
+      {"h2": "실행 항목"},
+      {"database": "actions"}
+    ]
+  },
+  "databases": [
+    {
+      "key": "actions",
+      "title": "실행 항목",
+      "properties": {
+        "항목": {"type": "title"},
+        "담당": {"type": "rich_text"},
+        "기한": {"type": "date"},
+        "상태": {"type": "select", "options": ["할 일", "진행 중", "완료"]}
+      },
+      "views": [{"name": "보드", "type": "board", "group_by": "상태"}]
+    }
+  ]
+}

@@ -1,0 +1,252 @@
+openapi: 3.1.0
+info:
+  title: Fetch Page Tool
+  description: >-
+    Finds an exam's schedule on its official site in one call. Starting
+    from `url`, the tool explores the same site by itself (up to 8 pages,
+    40 seconds): schedule/registration links (including javascript:/onclick
+    paths, the site map, PDF/HWP attachments, and — when links run dry —
+    menu items clicked in a sandboxed browser), JS-rendered pages and their
+    JSON, and returns the single best page's events, filtered to
+    `exam_name`. Pass the site's main page; you do not need to find the
+    schedule page yourself. Never logs in, never submits forms, never leaves
+    the start site (or the allowlist). A start site that is neither
+    allowlisted nor .go.kr gets an official_score; at 5+ it is
+    verified_official="likely" and is explored and date-parsed like an
+    official site, but nothing from it is saved to 보관함/학습 경로. Side
+    effects on official calls to a verified site, when the events match the
+    exam: labeled events are saved to 보관함, the exam's complete flag is
+    recorded (schedule-watch re-explores incomplete exams), and a
+    replayable best page becomes the exam's 학습 경로 for next time.
+    source_type "user"/"search" never writes those. Every call that ends
+    읽을 수 없음 / 로그인 필요 / complete=false / exam_matched=false is logged
+    as a 실패 사례, and a likely site's successes make it a 공식 후보
+    (notion-records list_record, read-only). The allowlist is changed only
+    by a daily job and a shell command, never through any tool.
+  version: 3.2.0
+servers:
+  - url: http://host.docker.internal:8787
+    description: fetch-page server.py --serve, reachable from Dify's Docker containers.
+paths:
+  /fetch:
+    post:
+      operationId: fetch_page
+      summary: Explore an exam site from a start URL and return its schedule (exam date, registration, results)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  description: >-
+                    Start page, https. Usually the exam site's main page.
+                    A site off the allowlist is explored only within itself
+                    and scored (official_score).
+                exam_name:
+                  type: string
+                  description: >-
+                    The exam to look for, e.g. "TOEIC", "HSK 지필", "ITQ",
+                    "컴퓨터활용능력", "SQLD". Events that name it are kept
+                    (common aliases such as 토익/TOEIC, SQLD/SQL개발자
+                    match); on a single-exam site its schedule page counts
+                    even without repeating the name. Also the 보관함 시험명
+                    and the 학습 경로 key. Strongly recommended on sites
+                    with several exams. Omitted: the per-domain default name
+                    is used for saving, and no filtering is done.
+                source_type:
+                  type: string
+                  enum: ["official", "user", "search"]
+                  default: "official"
+                  description: >-
+                    "official" (default): an allowlisted start site may
+                    follow links across the allowlist; any other start site
+                    stays on itself. "user"/"search" (a link from the user
+                    or a search result) always stay on that one site and
+                    never write 보관함/학습 경로. https, private-IP blocking
+                    and login detection always apply.
+                search_rank:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    Optional. The url's 1-based rank in the search results
+                    it came from; top 3 raises official_score.
+      responses:
+        "200":
+          description: >-
+            A handled pre-request failure ("요청 실패: <reason>"), or the
+            result of exploring the site.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  상태:
+                    type: string
+                    enum: ["읽음", "로그인 필요", "읽을 수 없음"]
+                    description: >-
+                      "읽을 수 없음": no dates found anywhere (message says
+                      why, e.g. "일정이 이미지로만 제공되어 읽을 수 없습니다").
+                      "로그인 필요": only when the start page redirects to a
+                      login URL, answers HTTP 401/403, or its main area is
+                      just a login form and no schedule event was found — a
+                      login box in the header/nav/sidebar/footer/a popup
+                      never counts.
+                  message:
+                    type: string
+                    description: >-
+                      Present when something needs attention: no page had
+                      both an upcoming exam date and registration, the
+                      exam_name wasn't found, or why nothing was readable.
+                  source: { type: string, description: The url you passed. }
+                  fetchedAt: { type: string, description: ISO 8601 timestamp in KST. }
+                  final_url:
+                    type: string
+                    description: The page the events came from, when it differs from `url`. Cite this as the source.
+                  method:
+                    type: string
+                    enum: ["html", "redirect", "headless", "json", "pdf", "hwp", "hwpx"]
+                    description: >-
+                      How the chosen page was read: plain fetch (html,
+                      redirect), browser render (headless), a JSON request the
+                      page made (json), or an attachment (pdf, hwp, hwpx).
+                  source_kind:
+                    type: string
+                    enum: ["page", "widget"]
+                    description: >-
+                      "widget": the dates come from a main/home page's
+                      schedule widget (no dedicated schedule page was found
+                      or it had fewer rounds) — it may be a partial list.
+                  complete:
+                    type: boolean
+                    description: >-
+                      True when the returned events (after exam_name
+                      filtering) include an exam-day-labeled date today or
+                      later AND a registration-labeled date, for the right
+                      exam. False: best partial result — tell the user it may
+                      be incomplete, and see `links`.
+                  status:
+                    type: string
+                    enum: ["다음 회차 미공고"]
+                    description: >-
+                      Replaces `complete`: the exam matched but every
+                      exam-day date is past and no next round was found on
+                      the site's 공지/일정 boards. Tell the user the next
+                      round isn't announced yet; see last_round/notice_url.
+                  last_round:
+                    type: object
+                    description: With status — the latest past round.
+                    properties:
+                      name: { type: string }
+                      date: { type: string, description: YYYY-MM-DD exam day. }
+                  notice_url:
+                    type: string
+                    description: >-
+                      The 공지/일정 board checked for the next round — where
+                      its future dates came from, or (with status) where to
+                      watch for the announcement.
+                  cached:
+                    type: boolean
+                    description: >-
+                      True when this is the answer from a call within the
+                      last 10 minutes for the same page (url, final_url or a
+                      visited url) and exam_name.
+                  exam_matched:
+                    type: boolean
+                    description: >-
+                      Only with exam_name. False means no page named that
+                      exam: the events are the best page's unfiltered dates
+                      (possibly other exams) and nothing was saved.
+                  events:
+                    type: array
+                    maxItems: 15
+                    description: >-
+                      Up to 15, upcoming (KST) first, one per (start, end,
+                      text); total_events is the full count. Footer/terms/posting-date noise is already
+                      removed.
+                    items:
+                      type: object
+                      properties:
+                        group:
+                          type: string
+                          description: Block title (heading, tab or card title) the date sits under.
+                        group_hint:
+                          type: string
+                          description: Literal badge text or a "...type...=" link parameter (e.g. "exam_type=HSK_IBT") telling exam variants apart.
+                        row:
+                          type: string
+                          description: Round/row title (회차, 자격명, 필기/실기 …) — a table's row or column title, or the title right before a dt/dd card; for JSON, a sibling value.
+                        label:
+                          type: string
+                          description: >-
+                            What the date is (시험일, 원서접수, 합격자발표 …):
+                            a column/row title, a dt, or the words right
+                            before the date. Never invented; omitted if none.
+                        start: { type: string, description: 'YYYY-MM-DD, or "M월 D일" when the year is unknown.' }
+                        end: { type: string, description: Same format as start; equals start for a single day. }
+                        text: { type: string, description: The page's own text around the date (weekday/time kept), up to ~120 chars. }
+                        context: { type: string, description: Only when label is missing — nearby text to tell what the date is. }
+                        year_known: { type: boolean, description: False when start/end are "M월 D일" with no year. }
+                        year_from_2digit: { type: boolean, description: 'A "YY.MM.DD" date accepted as 20YY (official site, within ±2 years).' }
+                        year_from_context: { type: boolean, description: 'A year-less table cell ("4.4(토)") given the year the table states in its caption or title.' }
+                        popup: { type: boolean, description: From a popup/notice layer — usually a one-round summary. }
+                        from_widget: { type: boolean, description: "Not on the schedule page; added from the main page's widget." }
+                        pairing_uncertain:
+                          type: boolean
+                          description: >-
+                            True when this group has the same row+label more
+                            than once in separate places (e.g. several 성적발표
+                            with no 회차): don't pair it with a 시험일 yourself —
+                            say the round is unclear or check the page.
+                  total_events: { type: integer, description: Events on the chosen page before the 15 cap. }
+                  links:
+                    type: array
+                    maxItems: 8
+                    description: >-
+                      Only when complete is false and no events were found: up to 8 schedule-related
+                      same-site links seen while exploring, best first. In
+                      `text`, [ ] are replaced with 「 」 (safe as a markdown
+                      link label).
+                    items:
+                      type: object
+                      properties:
+                        text: { type: string }
+                        url: { type: string }
+                  visited:
+                    type: array
+                    maxItems: 10
+                    description: Every page read during exploration, in order, with its score (the highest one was returned).
+                    items:
+                      type: object
+                      properties:
+                        url: { type: string }
+                        score: { type: integer }
+                  learned_from:
+                    type: string
+                    description: Present when the exam's saved 학습 경로 supplied the answer; echoes `url`.
+                  verified_official:
+                    oneOf:
+                      - type: boolean
+                      - type: string
+                        enum: ["likely"]
+                    description: >-
+                      true: the final page's domain is on the allowlist
+                      (incl. registered 공식 후보) or ends in .go.kr.
+                      "likely": not allowlisted, but official_score ≥ 5 —
+                      treat as probably official, cite it, but say it is
+                      not yet verified. false: neither.
+                  official_score:
+                    type: integer
+                    description: Only for a start site that is not allowlisted/.go.kr. 5 or more = "likely".
+                  official_signals:
+                    type: array
+                    items: { type: string }
+                    description: >-
+                      The score's reasons, e.g. "+3 도메인에 시험명 영문 표기",
+                      "+2 공공·비영리 도메인", "-6 학원·블로그·카페·위키·쇼핑".
+        "400":
+          description: Malformed request body.

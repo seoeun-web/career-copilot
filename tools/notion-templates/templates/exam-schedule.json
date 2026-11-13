@@ -1,0 +1,38 @@
+{
+  "id": "exam-schedule",
+  "name": "시험 일정 관리",
+  "description": "여러 시험의 접수 기간, 시험일, 발표일을 달력과 상태 보드로 한눈에 봐요.",
+  "icon": "🗓️",
+  "inputs": [
+    {"name": "title", "label": "페이지 제목", "required": false, "default": "시험 일정"},
+    {"name": "first_exam", "label": "첫 시험 이름", "required": false},
+    {"name": "first_exam_date", "label": "첫 시험일", "required": false, "type": "date"}
+  ],
+  "page": {
+    "title": "{title}",
+    "blocks": [
+      {"p": "접수 마감과 시험일을 놓치지 않도록 시험마다 한 줄씩 추가하세요."},
+      {"database": "exams"}
+    ]
+  },
+  "databases": [
+    {
+      "key": "exams",
+      "title": "시험",
+      "properties": {
+        "시험": {"type": "title"},
+        "종류": {"type": "select", "options": ["자격증", "어학", "학교", "기타"]},
+        "접수 기간": {"type": "date"},
+        "시험일": {"type": "date"},
+        "결과 발표": {"type": "date"},
+        "접수 완료": {"type": "checkbox"},
+        "상태": {"type": "select", "options": ["예정", "접수 완료", "응시 완료", "합격", "불합격"]}
+      },
+      "views": [
+        {"name": "시험 달력", "type": "calendar", "date_property": "시험일"},
+        {"name": "상태 보드", "type": "board", "group_by": "상태"}
+      ],
+      "rows": [{"시험": "{first_exam}", "시험일": "{first_exam_date}", "상태": "예정"}]
+    }
+  ]
+}

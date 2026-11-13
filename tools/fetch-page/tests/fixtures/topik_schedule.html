@@ -1,0 +1,4519 @@
+<!DOCTYPE html><html lang="ko" class="pc"><head>
+<meta name="description" content="토픽 소개 &gt; 시험일정 : TOPIK 한국어능력시험">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>토픽 소개 &gt; 시험일정 : TOPIK 한국어능력시험</title>
+
+<meta charset="utf-8">
+<meta name="description" content="토픽 소개 &gt; 시험일정 : TOPIK 한국어능력시험">
+<meta name="viewport" id="meta_viewport" content="width=1200px">
+<script type="text/javascript" src="/asset/vendor/jquery/jquery.min.js"></script>
+<script type="text/javascript">
+//<![CDATA[
+var jb = jQuery.noConflict();
+//]]>
+</script>
+
+
+<script type="text/javascript" src="/asset/vendor/jquery/jquery-1.12.4.min.js"></script>
+<script type="text/javascript">
+//<![CDATA[
+jQuery.noConflict();
+//]]>
+</script>
+
+<script type="text/javascript" src="/asset/vendor/jquery/jquery.form.js"></script>
+
+<script type="text/javascript" src="/asset/vendor/jquery/jquery-ui-1.13.3.min.js"></script>
+<script type="text/javascript" src="/asset/vendor/materialize/js/materialize.js"></script>
+<script type="text/javascript" src="/asset/vendor/jquery/jquery.validate.js"></script>
+<script type="text/javascript" src="/asset/vendor/swiper/js/swiper.min.js"></script>
+<script type="text/javascript" src="/asset/vendor/a5/js/spark-md5.min.js"></script>
+<script type="text/javascript" src="/asset/vendor/a5/js/jszip.js"></script>
+<script type="text/javascript" src="/asset/vendor/a5/js/a5previewlib.js"></script>
+<script type="text/javascript" src="/asset/vendor/a5/js/a5previewbulk.rel.js"></script>
+<script type="text/javascript" src="/asset/vendor/a5/js/a5preview.rel.js"></script>
+<script type="text/javascript" src="/asset/vendor/a5/js/a5Topik.js"></script>
+
+<link href="/asset/vendor/swiper/css/swiper.css" rel="stylesheet">
+
+
+<script type="text/javascript" src="/asset/js/tab.js"></script>
+<script type="text/javascript" src="/asset/js/common.js"></script>
+<script type="text/javascript" src="/asset/js/ui_common.js"></script>
+
+	<script type="text/javascript" src="/asset/js/messges_ko.js"></script>
+
+
+<script type="text/javascript" src="/asset/js/ajaxcom.js"></script>
+<script type="text/javascript" src="/asset/js/validator.js"></script>
+<script type="text/javascript" id="script_mobile" src=""></script>
+<!-- 메뉴 적용  -->
+<script type="text/javascript" src="/asset/js/menu.js"></script>
+
+<!-- xtractor -->
+
+
+<!-- favicon -->
+<link rel="icon" type="image/png" href="/asset/icon/favicon/icon.png">
+<link rel="apple-touch-icon" href="/asset/icon/favicon/icon.png">
+<link rel="shortcut icon" href="/asset/icon/favicon/favicon.ico">
+<link rel="manifest" href="/asset/icon/favicon/manifest.json">
+<meta name="msapplication-TileColor" content="#ffffff">
+<meta name="msapplication-TileImage" content="/asset/icon/favicon/icon.png">
+<meta name="theme-color" content="#fafafa">
+
+<!-- CSS reset -->
+
+<!-- 공통 CSS -->
+<link href="/asset/css/common.css?ver=1.0" rel="stylesheet">
+<link href="/asset/css/layout.css?ver=1.0" rel="stylesheet">
+<link href="/asset/css/sub.css?ver=1.0" rel="stylesheet">
+<link href="/asset/css/lang_ko.css" rel="stylesheet">
+
+<link href="/asset/css/pc.css" id="styleid" rel="stylesheet">
+<!-- font -->
+<!-- 타이틀 폰트 -->
+<!-- 나눔스퀘어체 -->
+<link href="/asset/font/ko/NanumSquare/nanumsquare.css" rel="stylesheet">
+<!-- 본문 폰트 -->
+<!-- NotoSans kr -->
+<link href="/asset/font/ko/NotoSans/NotoSans.css" rel="stylesheet">
+<!-- icon xeicon https://xpressengine.github.io/XEIcon/ -->
+<link href="/asset/icon/XEIcon/xeicon.min.css" rel="stylesheet">
+
+
+
+<script>
+//PC용 뒤로가기 이벤트
+var backControl = function(callbackFunction) { 												//window 내 mouse 위치 여부를 체크하기 위한 변수 
+	window.innerDoc = false; 																			//mouseover Event Listener 
+	window.addEventListener('mouseover', function(event) { 
+		window.innerDoc = true; 
+	}); // mouseout Event Listener 
+	window.addEventListener('mouseout', function(event) { 
+		window.innerDoc = false; 
+	}); 																										// 바로 이전 페이지로 이동하는 것을 막기위해 history State 추가 
+	history.pushState({page:"first"}, document.title, location.pathname + '#first'); 	//popstate Event Listener 
+	window.addEventListener('popstate', function(event) { 									// history State 추가하여 페이지 이동 막음 (뒤로가기 막기) 
+		history.pushState({page:"historyChanged"
+	}, 
+	document.title, location.pathname + '#changed'); 
+	// window 영역 밖에서 history가 변경 됐을경우 callbackFunction 실행 ( 뒤로가기 버튼 등 )
+	// 이전 POST 페이지에 정상적으로 데이터 재전송하여 SUBMIT 등 수행 
+	if (!window.innerDoc) { 
+		callbackFunction();
+	} 
+}); 
+}
+
+//모바일용 뒤로 가기 이벤트
+//window.onpageshow = function(event) {
+
+//    if ( event.persisted || (window.performance && window.performance.navigation.type == 2)) {
+		// Back Forward Cache로 브라우저가 로딩될 경우 혹은 브라우저 뒤로가기 했을 경우
+//	}
+
+//}
+
+/*
+function isMobile() {
+	var result = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+	if(navigator.maxTouchPoints > 4) {
+		result = true;
+	}
+	//alert (result) ;
+    return result;
+}
+*/
+
+
+/*
+function isMobile() {
+	let defaultInnerHeight = window.innerHeight;
+	return navigator.maxTouchPoints && window.innerHeight !== defaultInnerHeight;
+}
+*/
+
+var isMobile = function(e) { 
+	try { 
+		document.createEvent("TouchEvent"); 
+		return true; 
+	} catch (e) { 
+			return false; 
+	} 
+};
+
+
+
+function isiPad(){// touchPoints = 5 면 아이패드
+	var result = /Macintosh/i.test(navigator.userAgent);
+
+    return result;
+}
+
+
+
+
+if (isMobile()) {
+   // 모바일이면 실행될 코드 들어가는 곳
+	console.log("mobile 접속"); 
+	jQuery("#styleid").attr("href","/asset/css/mobile.css");
+	jQuery("html").addClass("mobile");
+	jQuery.getScript("/asset/js/ui_mobile.js");
+
+	if(isiPad()) {
+		jQuery("#meta_viewport").attr("content","width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no")
+	} else {
+		jQuery("#meta_viewport").attr("content","width=device-width,initial-scale=0.7,minimum-scale=0.7,maximum-scale=0.7,user-scalable=no")
+	}
+	
+	//모바일 막을때
+	//////////////////////////////////////////////////////////////////////	
+	//location.href="/intro_mobile.html";
+	///////////////////////////////////////////////////////////////////////
+} else {
+	
+	//console.log("pc 접속") ;
+	jQuery("#styleid").attr("href","/asset/css/pc.css");
+	jQuery("html").addClass("pc");
+	jQuery("#meta_viewport").attr("content","width=1200px");
+	jQuery.getScript("/asset/js/ui_pc.js");
+	
+}
+
+</script>
+
+<!--  
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-HKESKMTCDR"></script>
+<script>
+	window.dataLayer = window.dataLayer || [];
+	function gtag(){dataLayer.push(arguments);}
+	gtag('js', new Date());
+	gtag('config', 'G-HKESKMTCDR');
+</script>
+-->
+<script type="text/javascript">
+jQuery(document).ready(function(){
+	// jQuery("#container").width(jQuery(window).width());
+});
+
+
+</script>
+</head>
+<body class="sub ko">
+	<!-- skip-navigation -->	
+	<div class="skip">
+        <dl>
+            <dt class="hide">바로가기 메뉴</dt>
+            <dd>
+                <a href="#container">본문 바로가기</a>
+            </dd>
+        </dl>
+    </div>
+	<!-- //skip-navigation -->
+	<!--[if IE]>
+      <p class="browserupgrade">You are using an <strong>outdated</strong> browser. Please <a href="https://browsehappy.com/">upgrade your browser</a> to improve your experience and security.</p>
+  	<![endif]-->
+  		<div class="loading_box" style="display: none;">
+		<div class="lds-roller">
+			<div></div>
+			<div></div>
+			<div></div>
+			<div></div>
+			<div></div>
+			<div></div>
+			<div></div>
+			<div></div>
+		</div>
+		<div class="loading_text"></div>
+	</div>
+  	
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<style>
+	a.romote_btn_header {
+	margin-left:15px;
+    display: inline-block;
+    box-sizing: border-box;
+    box-shadow: 0 0 2px rgb(0 0 0 / 10%);
+    padding: 0 12px 0 33px; 
+    margin-bottom: 0;
+    text-align: center;
+    white-space: nowrap;
+    vertical-align: middle;
+    -ms-touch-action: manipulation;
+    touch-action: manipulation;
+    cursor: pointer;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    border: 0px solid transparent;
+    border-radius: 100px;
+    font-family: "nsk_r";
+    font-size: 13px;
+    color: #fff;
+    background-color: #1d92af;
+    border: 1px solid #1d92af;
+    min-width: 90px;
+    height: 22px;
+    line-height: 18px;
+    position: relative;
+    top:-1px;
+    background-image: url(/asset/image/btn_remote.png);
+    background-repeat: no-repeat;
+    background-position: 8px 1px;
+	}
+	a.romote_btn_heade:link,a.romote_btn_heade:visited {color:#fff}
+	a.romote_btn_heade:hover,a.romote_btn_heade:active {color: #DED200 !important;}			 			
+</style>
+
+<script>
+	jQuery(document).ready(function() {
+		var cookie = fnGetCookie("header_banner");
+		if (cookie == 'done') {
+			jQuery(".header_banner").hide();
+		}
+		fnTWMAIN0014('1');//상단 팝업
+		
+		var $this;
+		jQuery("#btnTotSearchOpen").click(function(){
+			$this = jQuery(this);
+			jQuery(".search_modal").attr("tabindex", 0).show().focus();
+			modalOpen('.search_modal');
+			modalClose('.noti_modal');
+		});
+		
+		jQuery("#btnTotSearchClose").click(function(){
+			jQuery('.search_modal').hide();
+			$this.focus();
+		});
+		
+	});
+
+	function fnTodayBannerClose() {
+		fnSetCookie("header_banner", "done", 1);
+		jQuery(".header_banner").css("display", "none");
+	}
+	
+	function fnTWMAIN0014(popupTy) {
+		jQuery.ajax({
+		    url: "/TWMAIN/TWMAIN0013.do",
+		    data: {
+		    	  "popupTy" : popupTy
+		    },
+		    dataType: "json",
+		    type: "POST",
+		    async: true,
+		    success: function (responseJson) {
+		   	    var slideDivTop = '';
+		    	var dataListTop = responseJson.DATA_LIST;
+		    	var total_countTop = responseJson.TOTAL_COUNT;
+		    	var target  = "";
+		    	var urlTop = "";
+		    	if(total_countTop ==0){
+		    	}else{
+		    		for(var i=0; i < total_countTop; i++) {
+		    			 var popupIdTop = dataListTop[i].popupId;
+			    		 var popupSjNmTop = dataListTop[i].popupSjNm;
+			    		 var hmpgCntntsCnTop = dataListTop[i].hmpgCntntsCn;
+			    		 var fileStreCoursTop = dataListTop[i].fileStreCours;
+			    		 var streFileNmTop = dataListTop[i].streFileNm;
+			    		 var orignlFileNmTop = dataListTop[i].orignlFileNm;			
+			    		 var hmpgLinkUrlTop= dataListTop[i].hmpgLinkUrl;						//링크
+			    		 var hmpgPageCnncTop= dataListTop[i].hmpgPageCnnc;				//새창 이동/SELF  이동
+			    		 var stopvewSetupAtTop= dataListTop[i].stopvewSetupAt;			//오늘하루 안보기
+			    		 
+			    		 if(fileStreCoursTop != "") {
+			    			 urlTop = 'background-image:url(\'/topik/cm/comm/getImgView.do?fileNamePhy='+streFileNmTop+'&filePath=/popup/\')';
+			    		 } else {
+			    			 urlTop = '';
+			    		 }
+			    		 
+			    		 
+			    		 slideDivTop += ' 							<div class="swiper-slide"> ';
+			    		 slideDivTop += ' 								<div class="hdader_bg" style='+urlTop+'>';
+			    		 slideDivTop += ' 									<div class="inner">  ';
+						 slideDivTop += ' 										<div class="banner_contents">  ';
+						 
+						 if(hmpgPageCnncTop == '1') {
+							 target = "_self";
+						 } else {
+							 target = "_blank";
+						 }
+						 if((hmpgPageCnncTop == '1' ||  hmpgPageCnncTop == '2') && hmpgLinkUrlTop == '') {
+							 slideDivTop += ' 											'+hmpgCntntsCnTop;							 
+						 } else {
+							 slideDivTop += ' 											<a href="'+hmpgLinkUrlTop+'" target="'+target+'">'+hmpgCntntsCnTop+'</a>';	 
+						 }
+						 slideDivTop += ' 										</div>  ';
+						 if(stopvewSetupAtTop == '1') {
+							 slideDivTop += ' 										<a class="today" href="javascript:fnTodayBannerClose()">오늘 하루 그만보기</a> ';
+							 slideDivTop += ' 										<a href="javascript:banner_close()" class="close"><span class="sr_only">닫기</span></a>';	 
+						 }
+						 
+						 slideDivTop += ' 									</div> ';
+						 slideDivTop += ' 								</div>  ';
+						 slideDivTop += ' 							</div>  ';
+		    		};
+		    		// console.log(slideDivTop);
+		    		jQuery('#swiper-wrapper_Topdiv').html(slideDivTop);
+					if (isMobile()) {
+					    // 모바일
+					} else {
+						var headerSwiper = null;
+						jQuery(document).ready(
+								function(jQuery) {
+								coverSwiper = new Swiper('.header_swipe', {
+								speed : 400,
+								spaceBetween : 0,
+								navigation : {
+									nextEl : '.swiper-button-next',
+									prevEl : '.swiper-button-prev',
+								},
+								//autoplay : {
+									//delay : 5000,
+								//},
+							    keyboard: {
+								       enabled: true,
+								}
+							});
+						});
+					}
+		    	}
+		    }
+		});
+	}
+	
+	//반복클릭 방지함수
+	function clickSleep(){
+		jQuery("#btnDisabled").css("pointerEvents", "none");
+		
+		setTimeout(function(){
+			jQuery("#btnDisabled").css("pointerEvents", "auto");
+		},3000);
+		
+		jQuery.ajax({
+		    url: "/TWMAIN/TWMAIN0014.do",
+		    dataType: "json",
+		    type: "POST",
+		    async: true,
+		    success: function (responseJson) {
+		    	 if( responseJson.DATA_LIST.length > 0 ) {
+		    		location.href="https://register.topik.go.kr/login.do";
+		    	} else {
+		    		alert('시험 접수기간이 아닙니다. 접수 일정을 확인해 주세요.');
+		    		//location.href="/TWGUID/TWGUID0020.do?searchGubun=ALL";
+		    	}
+		    }
+		});
+	}
+ 
+	//세션 초 함수
+    var iSecond; // 초 단위로 환산
+    var timerChecker = null;
+
+
+
+    function fnClearTime(){
+        iSecond = 3600;
+    }
+
+    Lpad = function(str, len){
+        str = str + "";
+        while(str.length < len){
+            str = "0" + str;
+        }
+        return str;
+    }
+
+    fnInitTimer = function(){
+        var timer = document.getElementById("timer");
+        rHour = parseInt(iSecond/3600);
+        rHour = rHour % 60;
+        rMinute = parseInt(iSecond/60);
+        rMinute = rMinute % 60;
+        rSecond = iSecond % 60;
+        if(iSecond > 0){
+            timer.innerHTML = /* "&nbsp;" + Lpad(rHour, 2) + "시간" +  */Lpad(rMinute, 2) + ":" + Lpad(rSecond,2) + "";
+            iSecond--;
+            timerCheker = setTimeout("fnInitTimer()", 1000); // 1 초 간격으로 체크
+        }else{
+        	alert("세션타임아웃으로 로그아웃 됩니다.");
+            location.href= "/TWMBER/TWMBER0011.do";
+        }
+    }
+
+    function fnRefreshTimer(){
+    	jQuery.ajax({
+		    url: "/TWMAIN/dummy.do",
+		    dataType: "json",
+		    type: "POST",
+		    success: function (responseJson) {
+		    	  fnClearTime();
+		    }
+		});
+    }
+
+	jQuery(document).ready( function() {
+						jQuery("#total_search_btn").click(function() {
+											fnTotalSearch();
+										});
+
+						jQuery("#totalSearchText")
+								.keydown(
+										function(e) {
+											if (e.keyCode == 13) {
+												fnTotalSearch();
+											}
+										});
+						jQuery("#total_search_form")
+								.validate(
+										{
+											ignore : "",
+											rules : {
+												"totalSearchText" : {
+													required : true,
+													minlength : 2
+												}
+											},
+											messages : {
+												"totalSearchText" : {
+													required : cfGetMsg(
+															VMSG_ERR_REQUIRED_ITEM,
+															new Array(
+																	REQUIRED_TOTAL_SEARCH)),
+													minlength : cfGetMsg(
+															VMSG_ERR_MIN_LENGTH,
+															new Array(
+																	REQUIRED_TOTAL_SEARCH +" 2"))
+												}
+											}
+										});
+					});
+
+	function fnTotalSearch() {
+		var totalSearchText = jQuery(
+				"#totalSearchText").val();
+		totalSearchText = encodeURI(totalSearchText);
+		jQuery("#total_search_form").attr(
+				"action",
+				"/TWMAIN/TWMAIN0030.do?searchText="
+						+ totalSearchText);
+		jQuery("#total_search_form").submit();
+	}
+	
+	
+	//메뉴가 로딩이 안되는 사례가 있다고 하여 새로고침(임성규실무관)
+	//마이페이지-회원정보수정 jsp에서 사용중인 window.onload랑 겹쳐서 addEventLister사용
+	window.addEventListener('load', function() {
+		
+		//세션 체크 window.onload 하나로 합침
+		
+    });
+	
+</script>
+
+<div class="header_banner">
+	<div class="swiper-container header_swipe swiper-container-horizontal">
+		<div class="swiper-wrapper" id="swiper-wrapper_Topdiv"> 							<div class="swiper-slide swiper-slide-active" style="width: 1280px;">  								<div class="hdader_bg" style=""> 									<div class="inner">   										<div class="banner_contents">   											<a href="https://www.topik.go.kr/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=118743&amp;nttClCode1=ALL&amp;pageIndex=2&amp;searchType=&amp;searchWord=" target="_self"><div style="font-size:14px;color:#FFFF00;"> 최근 SNS 상에서 대리응시, 문항 제공, 접수 대행, 합격 보장 등을 미끼로 응시자에게 금전을 요구하는 <span style="background-color: rgba(0, 0, 0, 0.5); padding: 2px 4px; border-radius: 3px;">불법·허위·과장 광고가 급증</span>하고 있습니다. <span style="background-color: rgba(0, 0, 0, 0.5); padding: 2px 4px; border-radius: 3px;">대리응시 및 문제 유출은 명백한 부정행위이자 불법행위</span>이며, 적발 시 예외 없이  <span style="background-color: rgba(0, 0, 0, 0.5); padding: 2px 4px; border-radius: 3px;">응시자격 제한 및 형사고발 등의 조치</span>를 하고 있습니다. <span style="background-color: rgba(0, 0, 0, 0.5); padding: 2px 4px; border-radius: 3px;">시험 문제는 비공개 원칙으로 엄격히 보안 관리</span>되고 있으므로, <span style="background-color: rgba(0, 0, 0, 0.5); padding: 2px 4px; border-radius: 3px;">불법행위 참여로 인한 피해를 입지 않도록 각별히 유의하시기 바랍니다.</span> </div></a> 										</div>   									</div>  								</div>   							</div>   							<div class="swiper-slide swiper-slide-next" style="width: 1280px;">  								<div class="hdader_bg" style=""> 									<div class="inner">   										<div class="banner_contents">   											<a href="https://www.topik.go.kr/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=132808" target="_self">2026년 한국어능력시험TOPIK 시행계획 공고</a> 										</div>   										<a class="today" href="javascript:fnTodayBannerClose()">오늘 하루 그만보기</a>  										<a href="javascript:banner_close()" class="close"><span class="sr_only">닫기</span></a> 									</div>  								</div>   							</div>  </div>
+		<!-- If we need navigation buttons -->
+		
+		<a href="#none" class="swiper-button-prev swiper-button-disabled" title="이전" tabindex="0" role="button" aria-label="Previous slide" aria-disabled="true"><span class="sr_only">이전</span></a>
+		<a href="#none" class="swiper-button-next" title="다음" tabindex="0" role="button" aria-label="Next slide" aria-disabled="false"><span class="sr_only">다음</span></a>
+		
+	<span class="swiper-notification" aria-live="assertive" aria-atomic="true"></span></div>
+</div>
+
+<div class="header">
+	<div class="inner">
+		<!-- 토픽 로고 -->
+		<h1 class="header_logo" onclick="">
+			<a href="javascript:goMenu('TWMAIN0010')" class="logo" title="TOPIK 한국어 능력 시험"><span class="sr_only">TOPIK 한국어 능력 시험</span></a>
+		</h1>
+		<!-- 왼쪽 버튼 -->
+		<div class="btns_box">
+		
+	        
+	        
+			
+					
+			
+			
+				
+				
+				
+				
+			
+			<!-- 시험접수 -->
+			
+				
+				
+					<!-- 단체가 아닌경우 -->
+					<a href="javascript:void(0);" onclick="clickSleep();return false" id="btnDisabled" class="btns btns_m btns_ok" title="시험접수">시험접수</a>
+				
+			
+			<!-- 성적확인 -->
+			
+				
+				
+					<!-- 로그인 안되어있으면 비회원 성적확인 -->
+					<a href="/TWMYPG/TWMYPG0060-001.do" class="btns btns_m btns_ok" title="성적확인">성적확인</a>
+				
+			
+			
+		</div>
+		<!-- 상단 버튼 -->
+		<div class="sub_header">
+			<!-- 모바일용 -->
+			<div class="mobile_view notice_box">
+							
+			<div class="mobile_view mobile_footer">
+				<!-- 모바일 전용 풋터 -->
+				<a href="/"><span>홈</span></a>
+				<a href="/TWGUID/TWGUID0020.do?searchGubun=ALL"><span>시험접수</span></a>
+				
+					
+					
+						<a href="/TWMYPG/TWMYPG0060-001.do" title="성적확인"><span>성적확인</span></a>
+					
+				
+				<a href="/TWGUID/TWGUID0110.do"><span>성적증명서 진위확인</span></a>
+				
+				
+					<a href="/TWMBER/TWMBER0010.do" class="login" title="로그인"><span>로그인</span></a>
+				
+				</div>
+				<div class="menu_view" onclick="menu_view()">
+					<span class="hide">전체메뉴</span>
+				</div>
+			</div>
+<script>
+
+var G_lang="ko";
+jQuery(document).ready(function(){	
+	if(G_lang == '') G_lang ="ko";
+	
+	jQuery('#lang_'+G_lang).prop("class","active");
+	
+	if(G_lang == "ko") 	jQuery('#selectLocaleNm').text("한국어");
+	if(G_lang == "en") 	jQuery('#selectLocaleNm').text("English");
+	if(G_lang == "zh_CN") 	jQuery('#selectLocaleNm').text("中文");
+});
+
+
+function fnSetLlcale(lang) {
+    // 구글 번역 쿠키 초기화 (기본 언어로 돌아갈 때 번역 유지 방지)
+    //document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+    //document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; domain=' + location.hostname + '; path=/;';
+    location.href="/topik/cm/comm/changeLocale.do?locale="+lang;
+};
+
+
+
+
+</script>
+
+
+			<!-- PC용 -->
+			<div class="mobile_gnb">
+				<div class="mobile_menu">
+					<div class="header_tools">
+					
+					
+						<!-- 로그인 안되어있을때 로그인, 회원가입 -->
+						<ul class="header_user logout">
+							<li><a class="btns_link btn_login" href="#none" onclick="goMenu('TWMBER0010')" title="로그인"> 로그인 </a></li>
+							<li><a class="btns_line btn_join" onclick="goMenu('TWMBER0070')" href="#none" title="회원가입"> 회원가입 </a></li>
+						</ul>
+						<div class="mobile_view user_name">
+							TOPIK에<br> 로그인 하세요!
+						</div>
+					
+
+					
+						<!-- 언어변경 -->
+						<a href="#none" class="chg_lang dropdown-trigger" data-target="chg_lang">
+							<span id="selectLocaleNm">한국어</span>
+							<svg class="caret" height="24" focusable="false" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
+								<path d="M7 10l5 5 5-5z"></path>
+								<path d="M0 0h24v24H0z" fill="none"></path>
+							</svg>
+						</a>
+						<!-- 언어변경 드롭다운 -->
+						<ul id="chg_lang" class="dropdown-content">
+							<li id="lang_ko" class="active"><a class="" href="javascript:fnSetLlcale('ko');" title="한국어">한국어</a></li>
+							<li id="lang_en" class=""><a class="" href="javascript:fnSetLlcale('en');" title="English">English</a></li>
+							<li id="lang_zh_CN" class=""><a class="" href="javascript:fnSetLlcale('zh');" title="中文">中文</a></li>
+							<!-- 구글에서 자동 번역
+							<li id="lang_ne"><a href="javascript:translateLanguage('ne', '네팔어');" title="네팔어">네팔어</a></li>
+							<li id="lang_de"><a href="javascript:translateLanguage('de', '독일어');" title="독일어">독일어</a></li>
+							<li id="lang_ru"><a href="javascript:translateLanguage('ru', '러시아어');" title="러시아어">러시아어</a></li>
+							<li id="lang_ms"><a href="javascript:translateLanguage('ms', '말레이어');" title="말레이어">말레이어</a></li>
+							<li id="lang_mn"><a href="javascript:translateLanguage('mn', '몽골어');" title="몽골어">몽골어</a></li>
+							<li id="lang_my"><a href="javascript:translateLanguage('my', '미얀마어');" title="미얀마어">미얀마어</a></li>
+							<li id="lang_vi"><a href="javascript:translateLanguage('vi', '베트남어');" title="베트남어">베트남어</a></li>
+							<li id="lang_si"><a href="javascript:translateLanguage('si', '스리랑카어');" title="스리랑카어">스리랑카어</a></li>
+							<li id="lang_es"><a href="javascript:translateLanguage('es', '스페인어');" title="스페인어">스페인어</a></li>
+							<li id="lang_ar"><a href="javascript:translateLanguage('ar', '아랍어');" title="아랍어">아랍어</a></li>
+							<li id="lang_ga"><a href="javascript:translateLanguage('ga', '아일랜드어');" title="아일랜드어">아일랜드어</a></li>
+							<li id="lang_am"><a href="javascript:translateLanguage('am', '암하라어');" title="암하라어">암하라어</a></li>
+							<li id="lang_nl"><a href="javascript:translateLanguage('nl', '네덜란드어');" title="네덜란드어">네덜란드어</a></li>
+							<li id="lang_ur"><a href="javascript:translateLanguage('ur', '우르두어');" title="우르두어">우르두어</a></li>
+							<li id="lang_uz"><a href="javascript:translateLanguage('uz', '우즈베크어');" title="우즈베크어">우즈베크어</a></li>
+							<li id="lang_id"><a href="javascript:translateLanguage('id', '인도네시아어');" title="인도네시아어">인도네시아어</a></li>
+							<li id="lang_ja"><a href="javascript:translateLanguage('ja', '일본어');" title="일본어">일본어</a></li>
+							<li id="lang_kk"><a href="javascript:translateLanguage('kk', '카자흐어');" title="카자흐어">카자흐어</a></li>
+							<li id="lang_th"><a href="javascript:translateLanguage('th', '태국어');" title="태국어">태국어</a></li>
+							<li id="lang_tr"><a href="javascript:translateLanguage('tr', '터키어');" title="터키어">터키어</a></li>
+							<li id="lang_fa"><a href="javascript:translateLanguage('fa', '페르시아어');" title="페르시아어">페르시아어</a></li>
+							<li id="lang_pt"><a href="javascript:translateLanguage('pt', '포르투갈어');" title="포르투갈어">포르투갈어</a></li>
+							<li id="lang_fr"><a href="javascript:translateLanguage('fr', '프랑스어');" title="프랑스어">프랑스어</a></li>
+							<li id="lang_tl"><a href="javascript:translateLanguage('tl', '필리핀어');" title="필리핀어">필리핀어</a></li>
+							<li id="lang_hu"><a href="javascript:translateLanguage('hu', '헝가리어');" title="헝가리어">헝가리어</a></li>
+							<li id="lang_hi"><a href="javascript:translateLanguage('hi', '힌디어');" title="힌디어">힌디어</a></li> -->
+						</ul>
+						<!-- 언어 변경 시 구글에서 자동번역
+						<style type="text/css">
+							.goog-te-gadget > span { display: none !important; }
+							.goog-te-gadget { color: transparent !important; font-size: 0px !important; }
+							.goog-te-gadget .goog-te-combo { color: #333 !important; font-size: 14px !important; padding: 3px; }
+							#chg_lang { max-height: 400px; overflow-y: auto; }
+						</style>
+						<div id="google_translate_element" style="display:none;"></div>
+						<script type="text/javascript">
+							function googleTranslateElementInit() {
+								new google.translate.TranslateElement({pageLanguage: 'ko', autoDisplay: false}, 'google_translate_element');
+							}
+							function translateLanguage(lang, langName) {
+								var gtSelect = document.querySelector('.goog-te-combo');
+								if (gtSelect) {
+									gtSelect.value = lang;
+									gtSelect.dispatchEvent(new Event('change'));
+								}
+								if (langName) {
+									jQuery('#selectLocaleNm').text(langName);
+								}
+							}
+						</script> -->
+						<!-- 구글 번역 스크립트 반영 시 주석 제거 -->
+						<!-- <script type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script> -->
+						<!-- 모바일 메뉴닫기 -->
+						<div class="mobile_view menu_close" onclick="menu_close()"></div>
+						
+						<!-- 통합검색 -->
+						<a class="total_search" id="btnTotSearchOpen" href="#none" title="통합검색">
+							통합검색
+						</a> 
+						<!-- 전체메뉴 -->
+						<a class="sitemap" title="전체메뉴" href="javascript:goMenu('TWETCS0050')">
+							전체메뉴
+						</a>
+						<!-- 원격지원 -->
+						<a href="http://as82.kr/topik/" target="_blank" class="romote_btn_header" title="원격지원 새창">
+					    	원격지원
+					    </a>
+					    <!-- 통합검색 검색창 -->
+						<div class="local_modal_box search_modal">
+							
+							<div class="modal">
+								<div class="modal_body form_inline">
+									<div class="input-field">
+										<form id="total_search_form" name="total_search_form" action="/TWGUID/TWGUID0020.do" method="post">
+											<input type="text" id="tempInput" name="tempInput" style="display: none">
+											<input type="text" id="totalSearchText" name="totalSearchText" class="line_input" placeholder="검색어를 입력하세요                                           " title="검색어">
+										</form>
+									</div>
+									<a href="#none" id="total_search_btn" class="btns btns_m btns_ok" title="검색">검색</a>
+									<a href="#none" id="btnTotSearchClose" class="btns btns_m" title="닫기">닫기</a>										
+								</div>
+							</div>
+						</div>
+					</div>
+					
+					
+				</div>
+			</div>
+
+		</div>
+	</div>
+	<!-- 오른쪽 버튼 -->
+	<div class="gnb_box">
+		<div class="inner">
+			<div class="gnb"><span onmouseover="menuover('TWGUID0010')" onmouseout="menuout()" class="menu main_TWGUID0010 active"><a class="id_TWGUID0010" title="토픽 소개" href="/TWGUID/TWGUID0010.do">토픽 소개<div class="sub"><a title="시험개요" href="/TWGUID/TWGUID0010.do">시험개요</a><a title="시험일정" href="/TWGUID/TWGUID0020.do">시험일정</a><a title="시험장 현황" href="/TWGUID/TWGUID0040.do">시험장 현황</a><a title="시험 신청 방법" href="/TWGUID/TWGUID0060.do">시험 신청 방법</a><a title="성적증명서 진위 확인" href="/TWGUID/TWGUID0110.do">성적증명서 진위 확인</a><a title="응시 규정" href="/HMENU0/HMENU00581.do">응시 규정</a></div></a></span><span onmouseover="menuover('HMENU00016')" onmouseout="menuout()" class="menu main_HMENU00016"><a class="id_HMENU00016" title="시험별 안내" href="/HMENU0/HMENU00016.do">시험별 안내<div class="sub"><a title="토픽 PBT" href="/HMENU0/HMENU00016.do">토픽 PBT</a><a title="토픽 IBT" href="/HMENU0/HMENU00595.do">토픽 IBT</a><a title="토픽 말하기 평가" href="/HMENU0/HMENU00048.do">토픽 말하기 평가</a></div></a></span><span onmouseover="menuover('TWINFO0010')" onmouseout="menuout()" class="menu main_TWINFO0010"><a class="id_TWINFO0010" title="알림 · 소통마당" href="/TWINFO/TWINFO0010.do">알림 · 소통마당<div class="sub"><a title="공지사항" href="/TWINFO/TWINFO0010.do">공지사항</a><a title="자료실" href="/TWINFO/TWINFO0020.do">자료실</a><a title="FAQ" href="/TWINFO/TWINFO0030.do">FAQ</a></div></a></span><span onmouseover="menuover('TWSTDY0080')" onmouseout="menuout()" class="menu main_TWSTDY0080"><a class="id_TWSTDY0080" title="학습하기" href="/TWSTDY/TWSTDY0080.do">학습하기<div class="sub"><a title="토픽 기출문제 풀어보기" href="/TWSTDY/TWSTDY0080.do">토픽 기출문제 풀어보기</a><a title="토픽 기초 풀어보기" href="/TWSTDY/TWSTDY0110.do">토픽 기초 풀어보기</a><a title="토픽 말하기 평가 풀어보기" href="/TWSTDY/TWSTDY0060.do">토픽 말하기 평가 풀어보기</a><a title="토픽 IBT 체험하기" href="/TWSTDY/TWSTDY0210.do">토픽 IBT 체험하기</a><a title="토픽 말하기 평가 체험하기" href="/TWSTDY/TWSTDY0310.do">토픽 말하기 평가 체험하기</a><a title="동영상 강좌" href="/TWSTDY/TWSTDY0030.do">동영상 강좌</a><a title="오늘의 토픽" href="/TWSTDY/TWSTDY0010.do">오늘의 토픽</a><a title="학습 자료실" href="/TWSTDY/TWSTDY0100.do">학습 자료실</a></div></a></span></div>
+		</div>
+		<div class="sub_menu">
+			<div class="inner"></div>
+		</div>
+	</div>
+
+</div>
+
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="mobile_view">
+ <div class="btn_back" onclick="window.history.back();"><span class="hide">뒤로</span></div>
+</div>
+<div class="subpage_header">
+	<div class="sub_cover">
+		<h2 class="title">토픽 소개</h2>
+	</div>
+	<div class="lnb"><div class="inner"><div class="lnb_menu"><ul><li><a title="시험개요" href="/TWGUID/TWGUID0010.do">시험개요</a></li><li class="active"><a title="시험일정" href="/TWGUID/TWGUID0020.do">시험일정</a></li><li><a title="시험장 현황" href="/TWGUID/TWGUID0040.do">시험장 현황</a></li><li><a title="시험 신청 방법" href="/TWGUID/TWGUID0060.do">시험 신청 방법</a></li><li><a title="성적증명서 진위 확인" href="/TWGUID/TWGUID0110.do">성적증명서 진위 확인</a></li><li><a title="응시 규정" href="/HMENU0/HMENU00581.do">응시 규정</a></li></ul></div></div><div class="tab_menu"><div class="inner"></div></div></div>
+</div>
+
+	<div id="container">
+		
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<style>
+td .badge_box { margin: 0; text-align: center;}
+td .badge_box a { display: inline-block; text-decoration: none;}
+td .badge_box .badge{ 
+	display: inline-block;
+	height: auto;
+	margin: 0;
+	padding: 1px 5px;
+	border-radius: 11px;
+	white-space: normal;
+	word-break: keep-all;
+	line-height: 1.4;
+}
+</style>
+
+
+
+<!-- 본문 시작 ------------------------------------------>
+
+	
+	
+		
+	
+
+
+
+
+
+
+
+
+<script type="text/javascript">
+	jQuery(document).ready(
+			function() {
+				fnCommEtcNationChangeAjaxSync(jQuery('#searchAreaCode'),
+						jQuery('#searchAreaSubCode'), jQuery('#searchAreaCode')
+								.val(), '전체');
+				jQuery("#searchAreaSubCode").val(
+						"");
+				if ("01" == "01") {
+					jQuery("#DIV_areaSubCode").hide();
+				} else {
+					jQuery("#DIV_areaSubCode").show();
+				}
+			});
+
+	//페이지 이동
+	function fnSearch() {
+		jQuery("#form").attr("action", "TWGUID0020.do");
+		jQuery("#form").submit();
+	}
+
+	function fnCommEtcNationChangeAjaxSync(sourceObj, targetObj, param,
+			defOption) {
+		if (defOption == undefined) {
+			defOption = "전체";
+		}
+
+		var options = '<option value="">' + defOption + '</option>';
+
+		if (!cfIsNull(param)) {
+			jQuery.ajax({
+				url : "/topik/cm/comm/selectNationChangeList.do?code=" + param,
+				data : null,
+				dataType : "json",
+				type : "POST",
+				async : false,
+				success : function(data) {
+					for (var i = 0; i < data.length; i++) {
+						options = options
+								+ '<option value="' + data[i].code + '">'
+								+ data[i].codeNm + '</option>';
+					}
+					;
+					jQuery(targetObj).html(options);
+				}
+			});
+		} else {
+			jQuery(targetObj).html(options);
+		}
+	}
+
+	function receptGo() {
+		location.href = "https://register.topik.go.kr/login.do";
+	}
+</script>
+
+<div class="tab_menu">
+	<div class="inner">
+		<a class="btns active" href="/TWGUID/TWGUID0020.do" title="시험일정 선택됨">시험일정</a> <a title="이전 시험 회차" class="btns" href="/TWGUID/TWGUID0030.do" alt="이전 시험 회차">이전 시험 회차</a>
+	</div>
+</div>
+
+<form id="form" name="form" action="/TWGUID/TWGUID0020.do" method="post">
+
+	<input id="searchOpertnTy" name="searchOpertnTy" type="hidden" value="">
+	<input id="searchNationSe" name="searchNationSe" type="hidden" value="01">
+	<input id="searchGubun" name="searchGubun" type="hidden" value="">
+
+	<div class="body sub_body TWGUID0020">
+		<div class="inner pt50">
+			<div class="table_box">
+				<div class="table_category float_left">
+					<a href="/TWGUID/TWGUID0020.do?searchNationSe=01&amp;searchOpertnTy=" class="active" title="전체 선택됨">전체</a>
+					
+						
+							
+							
+								
+								
+							
+						
+						
+						
+						
+					
+						
+							
+							
+								
+								
+							
+						
+						
+							<a title="토픽 PBT" href="/TWGUID/TWGUID0020.do?searchNationSe=01&amp;searchOpertnTy=T">토픽 PBT</a>
+						
+						
+						
+					
+						
+							
+							
+								
+								
+							
+						
+						
+						
+						
+							<a title="토픽 IBT" href="/TWGUID/TWGUID0020.do?searchNationSe=01&amp;searchOpertnTy=I">토픽 IBT</a>
+						
+					
+						
+							
+							
+								
+								
+							
+						
+						
+						
+							<a title="토픽 말하기 평가" href="/TWGUID/TWGUID0020.do?searchNationSe=01&amp;searchOpertnTy=S">토픽 말하기평가</a>
+						
+						
+					
+				</div>
+
+				<table class="basic_table table_list">
+					<caption>시험일정 안내 표로 구분, 회차, 점수기간(대한민국), 시험일, 시험수준, 접수,
+						성적발표일 정보 제공</caption>
+					<colgroup>
+						<col width="90px">
+						<col width="85px">
+						<col width="340px">
+						<col width="110px">
+						<col width="105px">
+						<col width="110px">
+						<col width="100px">
+						<col width="116px">
+						<col width="*">
+					</colgroup>
+					<thead>
+						<tr>
+							<th rowspan="2">구분</th>
+							<th rowspan="2">회차</th>
+							<th rowspan="2">접수기간</th>
+							<th colspan="3">시험일</th>
+							<th rowspan="2">시험구분</th>
+							<th rowspan="2">접수</th>
+							<th rowspan="2">성적발표일</th>
+						</tr>
+						<tr>
+							<th>대한민국</th>
+							<th>미주·유럽·아프리카·오세아니아</th>
+							<th class="th_r">아시아</th>
+						</tr>
+					</thead>
+					<tbody>
+						
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												17
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.12.15
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.12.21
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+																<span class="badge">접수예정</span>
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													02.20
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	02.20
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(토)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+												<span class="btns btns_s btns_plan cursor_no">접수예정</span>
+										
+										
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													03.12
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												110
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.12.08
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.12.14
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+																<span class="badge">접수예정</span>
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													01.10
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	01.10
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(일)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK I
+											<br>
+										
+											TOPIK II
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+												<span class="btns btns_s btns_plan cursor_no">접수예정</span>
+										
+										
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													02.04
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(목)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												16
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.09.15
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.09.21
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+												<tr>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px; width: 70px; text-align: center;">
+														국외</td>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px;">해외 지역의 시험 접수기간은<br>현지 접수기관으로 확인 필요<br></td>
+												</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													11.28
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	11.28
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(토)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK I
+											<br>
+										
+											TOPIK II
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+									<tr>
+										<td style="border-top:1px solid #e0e0e0; border-bottom:0px; text-align:center;">
+										
+										
+											<div class="badge_box">
+					            				<a href="/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=139100&amp;nttClCode1=ALL&amp;pageIndex=1">
+					            				
+						            				
+						            			
+						            			<span class="badge badge_newIbt">(IBT)국외 접수 안내</span>
+						            			
+					            			
+					            			</a>
+					            		</div>
+					            	
+					            		
+					            	
+					            	</td>
+					            	</tr>
+					            	
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													12.18
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												109
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.09.01
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.09.07
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													11.15
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	11.15
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(일)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK I
+											<br>
+										
+											TOPIK II
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													12.22
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(화)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												15
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.08.18
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.08.24
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+												<tr>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px; width: 70px; text-align: center;">
+														국외</td>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px;">해외 지역의 시험 접수기간은<br>현지 접수기관으로 확인 필요<br></td>
+												</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													10.24
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	10.24
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(토)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK I
+											<br>
+										
+											TOPIK II
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+									<tr>
+										<td style="border-top:1px solid #e0e0e0; border-bottom:0px; text-align:center;">
+										
+										
+											<div class="badge_box">
+					            				<a href="/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=138590&amp;nttClCode1=ALL&amp;pageIndex=1">
+					            				
+						            				
+						            			
+						            			<span class="badge badge_newIbt">(IBT)국외 접수 안내</span>
+						            			
+					            			
+					            			</a>
+					            		</div>
+					            	
+					            		
+					            	
+					            	</td>
+					            	</tr>
+					            	
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													11.13
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+
+										
+											<td>토픽 <br>말하기평가</td>
+										
+									
+									
+										
+										
+										
+											<td>제
+												12
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.08.18
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.08.24
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													10.24
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+											
+					            			-
+					            		
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+													
+					            			-
+					            		
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											말하기 평가
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													11.16
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(월)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												108
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.08.04
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.08.12
+														
+
+														
+															
+														
+														
+										(수)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													10.18
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+													
+														
+															
+														
+														
+															10.17
+															<!--  나중에 비교용 -->
+														
+														
+															
+																
+															
+															
+															(토)
+															<!--  나중에 비교용 -->
+															
+														
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	10.18
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(일)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK I
+											<br>
+										
+											TOPIK II
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													12.10
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(목)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												14
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.07.07
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.07.13
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+												<tr>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px; width: 70px; text-align: center;">
+														국외</td>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px;">해외 지역의 시험 접수기간은<br>현지 접수기관으로 확인 필요<br></td>
+												</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													09.12
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	09.12
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(토)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK I
+											<br>
+										
+											TOPIK II
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+									<tr>
+										<td style="border-top:1px solid #e0e0e0; border-bottom:0px; text-align:center;">
+										
+										
+											<div class="badge_box">
+					            				<a href="/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=137466&amp;nttClCode1=ALL&amp;pageIndex=1">
+					            				
+						            				
+						            			
+						            			<span class="badge badge_newIbt">(IBT)국외 접수 안내</span>
+						            			
+					            			
+					            			</a>
+					            		</div>
+					            	
+					            		
+					            	
+					            	</td>
+					            	</tr>
+					            	
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													10.02
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												107
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.05.12
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.05.18
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													07.05
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+													
+														
+															
+														
+														
+															07.04
+															<!--  나중에 비교용 -->
+														
+														
+															
+																
+															
+															
+															(토)
+															<!--  나중에 비교용 -->
+															
+														
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	07.05
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(일)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													08.13
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(목)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												13
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.04.07
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.04.13
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+												<tr>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px; width: 70px; text-align: center;">
+														국외</td>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px;">해외 지역의 시험 접수기간은<br>현지 접수기관으로 확인 필요<br></td>
+												</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													06.13
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	06.13
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(토)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+									<tr>
+										<td style="border-top:1px solid #e0e0e0; border-bottom:0px; text-align:center;">
+										
+										
+											<div class="badge_box">
+					            				<a href="/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=135791&amp;nttClCode1=ALL&amp;pageIndex=1">
+					            				
+						            				
+						            			
+						            			<span class="badge badge_newIbt">(IBT)국외 접수 안내</span>
+						            			
+					            			
+					            			</a>
+					            		</div>
+					            	
+					            		
+					            	
+					            	</td>
+					            	</tr>
+					            	
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													07.03
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+
+										
+											<td>토픽 <br>말하기평가</td>
+										
+									
+									
+										
+										
+										
+											<td>제
+												11
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.04.07
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.04.13
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													06.13
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+											
+					            			-
+					            		
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+													
+					            			-
+					            		
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											말하기 평가
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													07.06
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(월)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												106
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.03.10
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.03.16
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													05.17
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	05.17
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(일)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													06.25
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(목)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												105
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.01.27
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.02.02
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													04.12
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+													
+														
+															
+														
+														
+															04.11
+															<!--  나중에 비교용 -->
+														
+														
+															
+																
+															
+															
+															(토)
+															<!--  나중에 비교용 -->
+															
+														
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	04.12
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(일)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													05.29
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												12
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.01.13
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.01.19
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+												<tr>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px; width: 70px; text-align: center;">
+														국외</td>
+													<td style="border-top: 1px solid #e0e0e0; border-bottom: 0px;">해외 지역의 시험 접수기간은<br>현지 접수기관으로 확인 필요<br></td>
+												</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													03.21
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+														
+															
+															
+																
+																	
+																
+																
+																	03.21
+																	<!--  나중에 비교용 -->
+																
+																
+																	
+																		
+																	
+																	
+															(토)
+															<!--  나중에 비교용 -->
+																	
+																
+															
+														
+													
+													
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+									<tr>
+										<td style="border-top:1px solid #e0e0e0; border-bottom:0px; text-align:center;">
+										
+										
+											<div class="badge_box">
+					            				<a href="/TWINFO/TWINFO0011.do?bbsId=BBSMSTR00076&amp;nttId=134458&amp;nttClCode1=ALL&amp;pageIndex=1">
+					            				
+						            				
+						            			
+						            			<span class="badge badge_newIbt">(IBT)국외 접수 안내</span>
+						            			
+					            			
+					            			</a>
+					            		</div>
+					            	
+					            		
+					            	
+					            	</td>
+					            	</tr>
+					            	
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													04.10
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+
+										
+											<td>토픽 <br>말하기평가</td>
+										
+									
+									
+										
+										
+										
+											<td>제
+												10
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2026.01.13
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2026.01.19
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													03.21
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+											
+					            			-
+					            		
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+											
+
+												
+													
+													
+					            			-
+					            		
+												
+
+											
+										
+									</td>	
+
+									<td> 
+											
+											말하기 평가
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													04.13
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(월)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+
+										
+											<td>토픽 IBT</td>
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												11
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2025.12.16
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2025.12.22
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													02.28
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(토)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+					                -   
+					            
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													03.20
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(금)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:00
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+								<tr>
+									
+										
+											<td>토픽 PBT</td>
+										
+
+										
+
+										
+									
+									
+										
+										
+										
+											<td>제
+												104
+												회</td>
+										
+									
+									
+									<td style="padding: 0px;">
+										<table style="width: 100%;">
+											<tbody><tr>
+												<td style="padding:25px -1px 24px 5px; border-bottom:0px; width:75px; text-align:center; ">
+													국내<br> (대한민국)
+												</td>
+												<td style=" border-bottom:0px; ">
+													<div>
+														
+															
+														
+														
+															2025.12.09
+														
+
+														
+															
+														
+														
+										(화)
+									
+														~
+														
+															
+														
+														
+															2025.12.15
+														
+
+														
+															
+														
+														
+										(월)
+									
+													</div>
+
+													<div class="badge_box hide-on-mobile">
+														
+															
+															
+															
+														
+													</div>
+												</td>
+											</tr>
+											
+										</tbody></table>
+									</td>
+									<td>
+											
+											
+												
+													
+												
+												
+													01.11
+													<!--  나중에 비교용 -->
+												
+												
+													
+														
+													
+													
+													(일)
+													<!--  나중에 비교용 -->
+													
+												
+											
+										</td>
+									<!-- IBT4회 미주 일정 DB 입력없이 임시로 입력 (요청게시판) -->
+									<td>
+											
+												
+													
+													
+													
+							            		    -
+							            		
+													
+												
+											
+											
+										</td>
+									<!-- 시험일(아시아) -->
+									<td>
+										<!-- IBT시범시행 5,6회는 국외시행만 있어서 시험일 없애기 --> <!-- IBT 2,3,4회 아시아 시험일 제거요청(임성규) -->
+										<!-- PBT98회 아시아 시험일 임시로 없애기 --> <!-- PBT103회 아시아 시험일 임시로 없애기 -->
+										
+											
+					                -   
+					            
+											
+										
+									</td>	
+
+									<td> 
+											
+											TOPIK Ⅰ
+											<br>
+										
+											TOPIK Ⅱ
+											<br>
+										</td>
+									<td style="padding:0;">
+									<table style="width:100%; height:100%;">
+									<tbody><tr>
+									<td style="border-bottom:0px; text-align:center;">
+									
+										
+										
+										
+											<span class="btns btns_s btns_no cursor_no">접수마감</span>
+										
+									
+									</td>
+									</tr>
+									
+					            	</tbody></table>
+					            	</td>
+					            	
+									<td>
+											
+											
+												
+													
+												
+												
+													02.12
+													<!--  나중에 비교용 -->
+												
+
+												
+													
+												
+												
+												(목)
+												<!--  나중에 비교용 -->
+												
+												
+													
+												
+												
+													15:45
+													<!--  나중에 비교용 -->
+												
+											
+										</td>
+								</tr>
+							
+						
+						
+					</tbody>
+				</table>
+				<div class="comment">
+					<ul class="com">
+						<li><b style="color: blue;">해외 지역의 경우, 상기 한국 접수 날짜와 다를 수 있으므로 해당 현지 접수기관으로 확인 필요함</b></li>
+						<li><b style="color: blue;">시험 결과는 성적 발표일 15:00에 TOPIK 홈페이지(www.topik.go.kr)를 통해 발표됨</b></li>
+						<li>결과 발표일은 사정에 따라 변동될 수 있음</li>
+					</ul>
+				</div>
+			</div>
+		</div>
+
+
+
+	</div></form>
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div style="position: fixed; bottom: 2px; left: 2px; z-index: 9999; font-size: 9px; color: #fff;" title="Server IP: 10.176.51.69">
+	69
+</div>
+<div class="footer">
+	<div class="footer_menu">
+		<div class="inner">
+			<a href="http://www.niied.go.kr/web/main/contents/privacy" class="menu point" style="color: #0000cf;" title="개인정보처리방침 새 창으로 열림" target="_blank">개인정보처리방침</a>
+			<a href="/TWETCS/TWETCS0020.do" class="menu" title="이용약관">이용약관</a>
+			<a href="/TWETCS/TWETCS0030.do" class="menu" title="이메일수집거부">이메일수집거부</a>
+			<a href="/TWETCS/TWETCS0040.do" class="menu" title="찾아오시는길">찾아오시는길</a>
+			<a href="/TWMYPG/TWMYPG0140.do" class="menu" title="회원탈퇴">회원탈퇴</a>
+<!-- 			<a href="https://www.topik.go.kr/" class="menu mobile_view" title="PC 버전">PC 버전</a> -->
+		</div>
+	</div>
+    <div class="inner">
+    	<div class="footer_logo">
+    		<span class="sr_only">
+    			TOPCIT 한국어능력시험
+    		</span>
+    	</div>
+    	<div class="address">
+    	<div class="mobile_view address_title" onclick="address_view()">
+    		국립국제교육원 한국어능력시험 정보
+    		<span class="up"></span>
+    	</div>
+    	<div class="address_detail">
+    	13557 경기도 성남시 분당구 정자일로 191<br>
+		#191 Jeongjail-ro, Bundang-gu, Seongnam-si, Gyeonggi, Republic of Korea, 13557<br>
+		대표전화(Tel.): <a href="tel:02-3668-1331">02-3668-1331</a> 팩스(FAX):02-3668-1597<br>
+		이메일(Email): (토픽 PBT) topik@korea.kr (토픽 IBT) kitopik@korea.kr
+		</div>
+		<div class="copyright">
+			Copyright 2021NIIED. All Rights Reserved
+    	</div>
+        </div>  
+        <div class="footer_tool">
+        	<a href="http://as82.kr/topik/" target="_blank" class="romote_btn" title="원격지원 새창">
+        		원격지원
+        	</a>
+			  <div class="input-field form_inline">
+			  	<label for="dynamic_select" class="sr_only">관련 사이트</label>
+			    <select class="line_select" id="dynamic_select" title="관련 사이트">
+			      <option value="" disabled="" selected="">관련 사이트</option>
+			      <option value="http://www.moe.go.kr">Ministry of Education</option>
+			      <option value="http://www.studyinkorea.go.kr">StudyInKOREA</option>
+			      <option value="https://topik.neea.cn">중국 교육부고시중심 접수 홈페이지</option>
+			      <option value="https://www.kref.or.jp">일본 한국교육재단 접수 홈페이지</option>
+			    </select>
+			    <label>관련 사이트</label>
+			  </div> 
+			  <a href="#none" id="btnLocationSite" class="btns move_btn" target="_blank" title="이동 새창">이동</a>
+        </div>
+    </div>
+</div>
+
+<script type="text/javascript">
+	
+	jQuery(document).ready(function(){
+		// bind change event to select
+		jQuery('#btnLocationSite').on('click', function () {
+			var url = jQuery("#dynamic_select").val(); // get selected value
+			if (url) { // require a URL
+				window.open(url, "_blank");
+			}
+			return false;
+		});
+	});
+	
+	function fnCheckPwdExpire() {
+		var isSkipped = sessionStorage.getItem("pwdExpireSkipped_");
+		
+		if(isSkipped != "Y"){
+			fnComPwdExpireCommon('/TWMYPG/pop/TWMYPG0135.do','ifPwdExpire');
+		}
+	}
+	
+	
+	
+	//모달 공통
+	function fnComPwdExpireCommon(src,id){
+		var ifHtml = '<iframe src="'+src+'" id="'+id+'" name="'+id+'" scrolling=\"no\"  class=\"full_layer_if\"" allowTransparency=\"true\"><p>현재 사용 중인 브라우저는 iframe 요소를 지원하지 않습니다!</p></iframe>';
+		jQuery("body").append(ifHtml);
+	}
+</script>
+
+ 
+
+
+
+
+</div></body></html>

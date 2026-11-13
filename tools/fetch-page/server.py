@@ -1,0 +1,2581 @@
+#!/usr/bin/env python3
+"""Standalone HTTP tool server exposing POST /fetch.
+
+Explores an exam site from a start URL (allowlisted, or scored by
+official.py and kept to that one site) and extracts its schedule dates.
+Never logs in, never leaves the allowlist / start site, never submits forms.
+
+Run with `--serve`; listens on PORT (default 8787). Intended to be
+registered as a Dify custom tool via openapi.yaml in this directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import logging
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
+
+# ../schedule_cache_store.py — the one shared module that writes the
+# schedule cache (see its docstring). fetch-page is its only automatic
+# writer; notion-records only reads it, schedule-watch writes through the
+# same upsert_cache_entry function.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import schedule_cache_store as cache_store  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dates as _dates  # noqa: E402
+import official as _official  # noqa: E402
+import documents as _documents  # noqa: E402
+import tables as _tables  # noqa: E402
+
+# Domains this tool is allowed to fetch from. Empty by default — add real
+# hostnames here, or extend at runtime via the ALLOWED_DOMAINS env var
+# (comma-separated). A subdomain of an allowed domain is allowed too.
+DEFAULT_ALLOW: list[str] = []
+
+USER_AGENT = "fetch-page-tool/1.0"
+# Korean exam sites with an English version pick it by Accept-Language;
+# without one some (e.g. TOPCIT) serve English labels we don't classify.
+REQUEST_HEADERS = {"User-Agent": USER_AGENT, "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.5"}
+FETCH_TIMEOUT = 10
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_PDF_BYTES = 10 * 1024 * 1024
+MAX_REDIRECTS = 5
+JS_ONLY_TEXT_THRESHOLD = 200  # heuristic: fewer non-whitespace chars than this looks like a JS shell
+MAX_SOFT_REDIRECTS = 3  # meta-refresh / script-redirect / frame hops, separate from HTTP 3xx hops
+MAX_EVENTS = 15  # events capped in the response; total_events reports the true count
+MAX_LINKS = 8  # links capped in the response
+MAX_PDF_CANDIDATES = 5  # how many 일정/시행계획/시험안내-ish links are tried as a PDF, step 4
+CONTEXT_RADIUS = 30  # chars kept on each side of a date when label couldn't be found
+HEADLESS_TIMEOUT_S = 15
+
+KST = ZoneInfo("Asia/Seoul")
+
+# A page with a main-area password field is a login wall only if its
+# main-area text outside forms is shorter than this (non-whitespace chars).
+LOGIN_MAIN_TEXT_MAX = 400
+LOGIN_URL_RE = re.compile(r"(?:^|[/.])(login|signin|sign-in|log-in)(?:[/?._-]|$)", re.IGNORECASE)
+
+HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
+# Two literal, never-guessed signals that disambiguate a heading whose text
+# alone doesn't say which exam variant a block is about (e.g. HSK's main
+# page has both a "중국어 능력 평가 1-6급" block for the IBT exam and a bare
+# "중국어 능력 평가" block for the paper exam) — a badge-styled element's
+# verbatim text, or a query parameter whose key contains "type" on any link
+# in the same block (e.g. "접수하기" linking to
+# "schedule.aspx?exam_type=HSK_IBT"). Not tied to one site's exact param
+# name ("exam_type") since other allowlisted domains may use a different
+# one — only the literal "key=value" found on the page is kept.
+BADGE_CLASS_RE = re.compile(r"\bbadge\b", re.IGNORECASE)
+TYPE_PARAM_RE = re.compile(r"[?&]([A-Za-z_][A-Za-z0-9_]*type[A-Za-z0-9_]*)=([^&\"'#\s]+)", re.IGNORECASE)
+
+# A class/id token naming a popup or notice layer (div.popup, .modal,
+# #layerPop, .pop-layer, .main_pop, ...). Dates found inside one are
+# flagged popup=true — usually a main-page notice summarizing one round,
+# not the full schedule page.
+POPUP_TOKEN_RE = re.compile(r"popup|modal|lightbox|(?<!p)layer|pop(?:$|[_\-\d])", re.IGNORECASE)
+
+
+# A link whose href is only "javascript:..." / "#" but whose onclick
+# navigates to a quoted absolute URL or root-relative path — e.g.
+# historyexam.go.kr's menu, all `href="javascript:void(0);"
+# onclick="fnNetFunnelAction('/pageLink.do?link=examInfo', ...)"`. The first
+# such quoted string is used as the link's href; nothing is guessed beyond it.
+ONCLICK_URL_RE = re.compile(
+    r"""['"]((?:https://|/)[^'"\s<>]+|[\w./-]+\.(?:do|jsp|php|aspx?|html?)(?:\?[^'"\s<>]*)?)['"]"""
+)
+
+
+def link_href(attrs_dict: dict) -> str:
+    href = (attrs_dict.get("href") or "").strip()
+    if href and not href.startswith("#") and not href.lower().startswith("javascript:"):
+        return href
+    # The URL can sit in onclick (fnNetFunnelAction('/x.do', ...)) or in
+    # the javascript: href itself (href="javascript:goPage('/x.do')").
+    js = (attrs_dict.get("onclick") or "") + " " + (href if href.lower().startswith("javascript:") else "")
+    m = ONCLICK_URL_RE.search(js)
+    return m.group(1) if m and not m.group(1).startswith("//") else href
+
+
+ONCLICK_FN_RE = re.compile(r"([A-Za-z_$][\w$]*)\s*\(")
+JS_FUNCTION_RE = re.compile(r"function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{")
+JS_NON_NAV_FNS = {"void", "alert", "confirm", "return", "if", "window", "javascript"}
+
+
+def onclick_function(attrs_dict: dict) -> str:
+    """Name of the function an onclick (or javascript: href) calls, when
+    it carries no URL of its own — e.g. onclick="fnGoMain()"."""
+    href = (attrs_dict.get("href") or "").strip()
+    js = (attrs_dict.get("onclick") or "") + " " + (href[11:] if href.lower().startswith("javascript:") else "")
+    for m in ONCLICK_FN_RE.finditer(js):
+        if m.group(1) not in JS_NON_NAV_FNS:
+            return m.group(1)
+    return ""
+
+
+def resolve_function_links(links: list[dict], scripts: str) -> None:
+    """For links whose onclick only calls a named function, take the first
+    quoted same-site path inside that function's body in the page's own
+    inline scripts (function fnGoMain(){ fnNetFunnelAction("/main/mainPage.do") })."""
+    if not scripts:
+        return
+    bodies: dict[str, str] = {}
+    for m in JS_FUNCTION_RE.finditer(scripts):
+        bodies.setdefault(m.group(1), scripts[m.end(): m.end() + 600])
+    for link in links:
+        fn = link.pop("fn", "")
+        href = link.get("href") or ""
+        if not fn or (href and not href.startswith("#") and not href.lower().startswith("javascript:")):
+            continue
+        body = bodies.get(fn, "")
+        # Stop at the next function so one function's URL isn't borrowed.
+        body = re.split(r"\bfunction\s", body, maxsplit=1)[0]
+        um = ONCLICK_URL_RE.search(body)
+        if um and not um.group(1).startswith("//"):
+            link["href"] = um.group(1)
+
+
+def bracket_safe(text: str) -> str:
+    """[ ] -> 「 」 in any text a model may put inside a markdown link label
+    — "[토익 독학] 955점" would otherwise end the label early and break
+    the link."""
+    return (text or "").replace("[", "「").replace("]", "」")
+
+
+def is_popup_attr(attrs_dict: dict) -> bool:
+    tokens = (attrs_dict.get("class") or "").split() + (attrs_dict.get("id") or "").split()
+    return any(POPUP_TOKEN_RE.search(t) for t in tokens)
+
+# A date next to any of these words is boilerplate (terms of service,
+# privacy policy, when a notice took effect/was posted), never a real
+# exam date — excluded regardless of how it was extracted.
+BOILERPLATE_KEYWORDS = (
+    "약관", "개인정보처리방침", "개인정보취급방침", "개인정보 처리방침", "공고일자", "게시일", "저작권",
+    "등록일", "작성일", "수정일", "조회수", "Copyright", "COPYRIGHT", "부터 시행",
+)
+
+# Containers whose text is never schedule content: page footers and
+# copyright blocks (matched on tag name, or a class/id token).
+NOISE_TOKEN_RE = re.compile(r"footer|copyright|foot_|ft_wrap|f_info", re.IGNORECASE)
+
+# Non-heading elements that title a block — tab labels, card/box titles —
+# become `group` just like h1-h6 (class/id token match, short text only).
+GROUP_TITLE_CLASS_RE = re.compile(
+    r"(?:^|[-_])(?:tit|title|tab_?tit|tab-?title|card-?title|card-?header|box-?tit|subject|heading)(?:$|[-_\d])",
+    re.IGNORECASE,
+)
+GROUP_TITLE_MAX_CHARS = 40
+CHROME_TOKEN_RE = re.compile(r"^(?:gnb|lnb|snb|nav|menu|quick|util|sitemap)|[-_](?:gnb|lnb|snb|nav|menu)(?:$|[-_])", re.IGNORECASE)
+
+
+def is_boilerplate(text: str) -> bool:
+    return any(k in text for k in BOILERPLATE_KEYWORDS)
+
+
+
+
+
+META_REFRESH_RE = re.compile(
+    r'<meta\s+[^>]*http-equiv=["\']refresh["\'][^>]*content=["\']?[^"\';]*;\s*url=([^"\'>\s]+)',
+    re.IGNORECASE,
+)
+JS_LOCATION_ASSIGN_RE = re.compile(
+    r"(?:window\.location|document\.location|location)(?:\.href)?\s*=\s*['\"]([^'\"]+)['\"]",
+    re.IGNORECASE,
+)
+JS_LOCATION_REPLACE_RE = re.compile(r"location\.replace\(\s*['\"]([^'\"]+)['\"]\s*\)", re.IGNORECASE)
+FRAME_SRC_RE = re.compile(r'<i?frame\s+[^>]*\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
+
+BLOCK_TAGS = {
+    "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
+    "section", "article", "header", "footer", "table", "ul", "ol", "blockquote",
+}
+SKIP_TAGS = {"script", "style", "noscript", "template"}
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("fetch_page")
+
+
+# --- HTML text extraction -----------------------------------------------
+
+
+GLUED_LABEL_RE = re.compile(r"([가-힣A-Za-z][가-힣A-Za-z ]{0,13})\s*$")
+SCHEDULE_WORD_RE = re.compile(r"시험|접수|발표|마감|기간|일시|일자|신청|원서|시행|교부|출력|응시|합격|등록")
+PARTICLE_END_RE = re.compile(r"[은는이가을를의에도와과로]$")
+LABEL_PREFIX_RE = re.compile(r"([^:\n：]{1,30}?)\s*[:：]\s*$")
+
+
+# A heading that only says "(…) 일정 보기 / 일정 조회" names the widget (a
+# link to the full schedule), not a block of it: kept as a group_hint,
+# never as the group (topik.go.kr's "2026년도 한국어능력시험 일정 보기").
+# "시험일정 안내" headings stay groups — they are real section titles, and
+# the group is part of the 보관함 key. Table captions use the wider
+# tables.GENERIC_TITLE_RE (never a blanket label).
+GENERIC_SCHEDULE_TITLE_RE = re.compile(r"일정\s*(?:보기|조회)\s*$")
+# What a round/variant title says: 제N회, N차, PBT/IBT/CBT, 국내/해외, N월, 상·하반기, 정기/수시/추가.
+ROUND_TITLE_RE = re.compile(
+    r"제?\s*\d+\s*(?:회|차)(?!\w*[:：])|\b(?:PBT|IBT|CBT)\b|국내|해외|국외|(?<!\d)\d{1,2}\s*월(?!\s*\d)|상반기|하반기|정기|수시|추가")
+ROUND_TITLE_MAX_CHARS = 40
+
+
+def is_generic_schedule_title(text: str) -> bool:
+    return bool(GENERIC_SCHEDULE_TITLE_RE.search(text or ""))
+
+
+def sniff_label(prefix_text: str) -> str:
+    """The "이름 :" immediately before a date in free-flowing text (e.g.
+    "시험일자 : 10월 17일" -> "시험일자"). Never guessed — "" if no such
+    prefix is found."""
+    m = LABEL_PREFIX_RE.search(prefix_text)
+    if m:
+        # Only the last clause before the colon ("…07(화), 합격일 발표 :" ->
+        # "합격일 발표"), never a fragment of an earlier date.
+        cand = re.split(r"[,)\]|·•]", m.group(1))[-1].strip(" \t-•*·")
+        return "" if re.search(r"\d+\s*[.\-/]\s*\d", cand) else cand
+    # No colon: a short schedule word written right before the date
+    # ("시험일2026-12-12", "성적발표일 2026.11.11", "인터넷접수2026-11-05").
+    # Only accepted when it is a schedule word, and not the tail of a
+    # sentence (ends in a particle) — still the page's own literal text.
+    m = GLUED_LABEL_RE.search(prefix_text)
+    if not m:
+        return ""
+    cand = m.group(1).strip()
+    if cand.count(" ") > 1 or not SCHEDULE_WORD_RE.search(cand) or PARTICLE_END_RE.search(cand):
+        return ""
+    return cand
+
+
+class PageParser(HTMLParser):
+    """A single parse pass producing everything fetch_page's event
+    extraction needs:
+
+      - chunks / get_text(): the flattened non-table, non-dt/dd visible
+        text (same role the old TextExtractor played) — used for the
+        JS-only-page length heuristic and as the source for the
+        line-based date scan.
+      - grouped_lines(): that same text split into non-empty lines, each
+        tagged with the nearest preceding heading (h1-h6) text as its
+        `group` — so a page with several exam blocks (e.g. HSK IBT / HSK
+        지필 / HSKK / YCT, each under its own heading) keeps each block's
+        시험일자/접수기간 lines distinguishable instead of flattening
+        every block into one undifferentiated sequence.
+      - labeled_segments: 정의 목록 (dl/dt/dd) pairs — each dd's text,
+        tagged with its dt's text as `label` and the heading active at
+        that point as `group`.
+      - tables: table rows (as the old TableParser produced), each table
+        additionally tagged with the heading active when its <table>
+        opened, and whether it sits inside a popup layer. A nested table
+        is its own entry, not merged into the enclosing cell.
+      - links: unchanged.
+      - login_wall: a password field in the main area (not header/nav/
+        aside/footer/popup) on a page whose main-area text outside forms
+        is thin — i.e. the page is the login form. A login box in the
+        site chrome never counts. footer_text: footer text (kept out of
+        events, used for official_score).
+
+    Table and dt/dd content is excluded from the general chunks/line
+    stream (table content always was) so the same date is never scanned
+    twice under two different extraction paths.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.chunks: list[str] = []
+        self.links: list[dict] = []
+        self.main_password_input = False
+        self.main_text_chars = 0  # non-whitespace text outside forms and site chrome
+        self._form_depth = 0
+        self._footer_parts: list[str] = []
+        self.labeled_segments: list[dict] = []
+        self.tables: list[dict] = []
+
+        self._skip_depth = 0
+        self.scripts: list[str] = []  # inline <script> text, for resolve_function_links
+        self._in_inline_script = False
+        self._scripts_size = 0
+        self._anchor_tag = "a"
+        self.page_title = ""
+        self._title_depth = 0
+        self._title_parts: list[str] = []
+        # Open noise containers ([tag, depth]) — see NOISE_TOKEN_RE.
+        self._noise_stack: list[list] = []
+        # Open class-titled elements ([tag, depth, parts]) — see GROUP_TITLE_CLASS_RE.
+        self._gtitle_stack: list[list] = []
+        # Open navigation containers ([tag, depth]) — class-titles inside
+        # them (menu items like class="cat-title") never become a group.
+        self._chrome_stack: list[list] = []
+        self._anchor_depth = 0
+        self._anchor_href: str | None = None
+        self._anchor_text_parts: list[str] = []
+
+        self.current_group = ""
+        self._group_marks: list[tuple[int, str]] = [(0, "")]
+        self._heading_depth = 0
+        self._heading_parts: list[str] = []
+
+        # group_hint sources: a badge-styled element's verbatim text, or a
+        # "...type...=" link query parameter, both tagged to whichever
+        # group is active when they're seen (see BADGE_CLASS_RE/TYPE_PARAM_RE).
+        self._group_hints: dict[str, list[str]] = {}
+        self._badge_stack: list[tuple[str, list[str]]] = []
+        # Open popup/modal/layer containers: [tag, nesting depth of that
+        # same tag inside it]. Non-empty means "currently inside a popup".
+        # _popup_spans records [start, end) offsets of the general text
+        # stream that were emitted inside one (see grouped_lines).
+        self._popup_stack: list[list] = []
+        self._popup_spans: list[list[int]] = []
+        # A hint found *inside* a heading that hasn't closed yet (e.g.
+        # <h3>HSK IBT <span class="badge">IBT</span></h3>) belongs to the
+        # group that heading is about to become, not whatever group was
+        # active before it opened — buffered here and flushed once the
+        # heading's own text (and therefore current_group) is finalized.
+        self._pending_heading_hints: list[str] = []
+
+        # A short round title right before a <dl> ("한국어능력시험 제105회")
+        # is that list's row — see ROUND_TITLE_RE.
+        self._dl_row = ""
+        # Tabs: role=tab texts (by id, by aria-controls, in order) name the
+        # role=tabpanel they show; an open panel's name is the group.
+        self._tab_stack: list[list] = []      # [tag, depth, parts, id, controls]
+        self._tab_by_id: dict[str, str] = {}
+        self._tab_by_controls: dict[str, str] = {}
+        self._tab_order: list[str] = []
+        self._panel_stack: list[list] = []    # [tag, depth, group before the panel]
+        self._panel_count = 0
+
+        self._dt_depth = 0
+        self._dt_parts: list[str] = []
+        self._dd_depth = 0
+        self._dd_parts: list[str] = []
+        self._current_dt_label: str | None = None
+
+        self._table_depth = 0
+        self._table_stack: list[list[list[dict]]] = []
+        self._table_group_stack: list[str] = []
+        self._table_caption_stack: list[str] = []
+        self._table_popup_stack: list[bool] = []
+        self._table_lead_stack: list[str] = []
+        self.frames: list[str] = []
+        self._caption_depth = 0
+        self._caption_parts: list[str] = []
+        self._row: list[dict] | None = None
+        self._cell: list[str] | None = None
+        self._cell_tag: str | None = None
+        # The enclosing table's in-progress row/cell, saved while a nested
+        # table is open (e.g. a board post whose "내용" cell holds the real
+        # schedule table) and restored when it closes.
+        self._outer_cell_stack: list[tuple] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIP_TAGS:
+            self._skip_depth += 1
+            if tag == "script" and not dict(attrs).get("src"):
+                self._in_inline_script = True
+            return
+        if tag == "title" and not self.page_title:
+            self._title_depth += 1
+            return
+
+        attrs_dict = dict(attrs)
+        if self._noise_stack and self._noise_stack[-1][0] == tag:
+            self._noise_stack[-1][1] += 1
+        elif tag not in ("br", "img", "input", "hr", "meta", "link") and (
+            tag == "footer"
+            or any(NOISE_TOKEN_RE.search(t) for t in ((attrs_dict.get("class") or "") + " " + (attrs_dict.get("id") or "")).split())
+        ):
+            self._noise_stack.append([tag, 1])
+        tokens = ((attrs_dict.get("class") or "") + " " + (attrs_dict.get("id") or "")).split()
+        if self._chrome_stack and self._chrome_stack[-1][0] == tag:
+            self._chrome_stack[-1][1] += 1
+        elif tag in ("nav", "header", "aside") or any(CHROME_TOKEN_RE.search(t) for t in tokens):
+            if tag not in ("br", "img", "input", "hr", "meta", "link"):
+                self._chrome_stack.append([tag, 1])
+        if self._gtitle_stack and self._gtitle_stack[-1][0] == tag:
+            self._gtitle_stack[-1][1] += 1
+        elif (
+            not self._table_depth and not self._heading_depth and not self._chrome_stack and not self._anchor_depth
+            and tag not in ("br", "img", "input", "hr", "table", "ul", "ol", "a", "button", "li")
+            and any(GROUP_TITLE_CLASS_RE.search(t) for t in ((attrs_dict.get("class") or "") + " " + (attrs_dict.get("id") or "")).split())
+        ):
+            self._gtitle_stack.append([tag, 1, []])
+        class_attr = attrs_dict.get("class") or ""
+        if BADGE_CLASS_RE.search(class_attr):
+            self._badge_stack.append((tag, []))
+
+        if self._popup_stack and self._popup_stack[-1][0] == tag:
+            self._popup_stack[-1][1] += 1
+        elif tag not in ("br", "img", "input", "hr", "meta", "link") and is_popup_attr(attrs_dict):
+            if not self._popup_stack:
+                offset = len("".join(self.chunks))
+                self._popup_spans.append([offset, offset])
+            self._popup_stack.append([tag, 1])
+
+        role = (attrs_dict.get("role") or "").lower()
+        if self._tab_stack and self._tab_stack[-1][0] == tag:
+            self._tab_stack[-1][1] += 1
+        elif role == "tab":
+            self._tab_stack.append([tag, 1, [], attrs_dict.get("id") or "", attrs_dict.get("aria-controls") or ""])
+        if self._panel_stack and self._panel_stack[-1][0] == tag:
+            self._panel_stack[-1][1] += 1
+        elif role == "tabpanel":
+            name = (attrs_dict.get("aria-label") or self._tab_by_id.get(attrs_dict.get("aria-labelledby") or "")
+                    or self._tab_by_controls.get(attrs_dict.get("id") or "")
+                    or (self._tab_order[self._panel_count] if self._panel_count < len(self._tab_order) else ""))
+            name = re.sub(r"\s+", " ", name).strip()
+            self._panel_count += 1
+            self._panel_stack.append([tag, 1, self.current_group])
+            if name and name != self.current_group:
+                self._set_group(name)
+
+        if tag == "form":
+            self._form_depth += 1
+        if tag == "input" and (attrs_dict.get("type") or "").lower() == "password" and not self._in_chrome():
+            self.main_password_input = True
+        if tag in ("frame", "iframe") and attrs_dict.get("src"):
+            self.frames.append(attrs_dict["src"])
+        if tag == "img" and self._anchor_depth > 0 and attrs_dict.get("alt"):
+            self._anchor_text_parts.append(" " + attrs_dict["alt"] + " ")
+        is_button_link = tag == "button" and attrs_dict.get("onclick") and self._anchor_depth == 0
+        if tag == "a" or is_button_link:
+            href = link_href(attrs_dict)
+            for pm in TYPE_PARAM_RE.finditer(href):
+                self._add_group_hint(f"{pm.group(1)}={pm.group(2)}")
+            if self._anchor_depth == 0:
+                self._anchor_tag = tag
+                self._anchor_href = href
+                self._anchor_fn = onclick_function(attrs_dict)
+                self._anchor_text_parts = []
+            if tag == self._anchor_tag:
+                self._anchor_depth += 1
+
+        if tag == "table":
+            if self._table_depth:
+                self._outer_cell_stack.append((self._row, self._cell, self._cell_tag))
+                self._row, self._cell, self._cell_tag = None, None, None
+            self._table_depth += 1
+            self._table_stack.append([])
+            self._table_group_stack.append(self.current_group)
+            outer = "".join(self._outer_cell_stack[-1][1] or []) if self._outer_cell_stack else ""
+            self._table_lead_stack.append((outer or "".join(self.chunks[-40:]))[-200:])
+            self._table_caption_stack.append("")
+            self._table_popup_stack.append(bool(self._popup_stack))
+        elif self._table_depth:
+            if tag == "tr":
+                # Browsers implicitly close an unclosed <td>/<tr> when the
+                # next <tr> starts (dataq.or.kr's "SQL 개발자" rowspan row).
+                self._close_open_cell()
+                if self._row is not None and self._table_stack:
+                    self._table_stack[-1].append(self._row)
+                self._row = []
+            elif tag in ("td", "th"):
+                if self._row is None:
+                    self._row = []  # a cell with no <tr> at all
+                self._close_open_cell()
+                if self._row is not None:
+                    self._cell = []
+                    self._cell_tag = tag
+                    self._cell_spans = (attrs_dict.get("colspan"), attrs_dict.get("rowspan"))
+            elif tag == "br" and self._cell is not None:
+                self._cell.append("\n")
+            elif tag == "caption":
+                self._caption_depth += 1
+                if self._caption_depth == 1:
+                    self._caption_parts = []
+        else:
+            if tag == "dl":
+                self._current_dt_label = None
+                tail = [ln.strip() for ln in "".join(self.chunks[-80:]).split("\n") if ln.strip()]
+                cand = re.sub(r"\s+", " ", tail[-1]) if tail else ""
+                self._dl_row = cand if (
+                    len(cand) <= ROUND_TITLE_MAX_CHARS and ROUND_TITLE_RE.search(cand)
+                    and not _dates.START_RE.search(cand) and cand != self.current_group
+                ) else ""
+            elif tag == "dt":
+                self._dt_depth += 1
+                if self._dt_depth == 1:
+                    self._dt_parts = []
+            elif tag == "dd":
+                self._dd_depth += 1
+                if self._dd_depth == 1:
+                    self._dd_parts = []
+            elif tag in HEADING_TAGS:
+                self._heading_depth += 1
+                if self._heading_depth == 1:
+                    self._heading_parts = []
+
+        if tag in BLOCK_TAGS:
+            self.chunks.append("\n")
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag in SKIP_TAGS:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            if tag == "script":
+                self._in_inline_script = False
+            return
+        if tag == "form":
+            self._form_depth = max(0, self._form_depth - 1)
+        if tag == "title" and self._title_depth:
+            self._title_depth = 0
+            self.page_title = re.sub(r"\s+", " ", "".join(self._title_parts)).strip()
+            return
+        if self._noise_stack and self._noise_stack[-1][0] == tag:
+            self._noise_stack[-1][1] -= 1
+            if self._noise_stack[-1][1] == 0:
+                self._noise_stack.pop()
+        if self._chrome_stack and self._chrome_stack[-1][0] == tag:
+            self._chrome_stack[-1][1] -= 1
+            if self._chrome_stack[-1][1] == 0:
+                self._chrome_stack.pop()
+        if self._gtitle_stack and self._gtitle_stack[-1][0] == tag:
+            self._gtitle_stack[-1][1] -= 1
+            if self._gtitle_stack[-1][1] == 0:
+                _, _, parts = self._gtitle_stack.pop()
+                title = re.sub(r"\s+", " ", "".join(parts)).strip()
+                if 2 <= len(title) <= GROUP_TITLE_MAX_CHARS and title != self.current_group and not self._table_depth:
+                    if is_generic_schedule_title(title):
+                        self._add_group_hint(title)
+                    else:
+                        self._set_group(title)
+
+        if self._tab_stack and self._tab_stack[-1][0] == tag:
+            self._tab_stack[-1][1] -= 1
+            if self._tab_stack[-1][1] == 0:
+                _, _, parts, tid, controls = self._tab_stack.pop()
+                name = re.sub(r"\s+", " ", "".join(parts)).strip()
+                if name:
+                    self._tab_order.append(name)
+                    if tid:
+                        self._tab_by_id[tid] = name
+                    if controls:
+                        self._tab_by_controls[controls] = name
+        if self._panel_stack and self._panel_stack[-1][0] == tag:
+            self._panel_stack[-1][1] -= 1
+            if self._panel_stack[-1][1] == 0:
+                before = self._panel_stack.pop()[2]
+                if before != self.current_group:
+                    self._set_group(before)
+
+        if self._popup_stack and self._popup_stack[-1][0] == tag:
+            self._popup_stack[-1][1] -= 1
+            if self._popup_stack[-1][1] == 0:
+                self._popup_stack.pop()
+                if not self._popup_stack:
+                    self._popup_spans[-1][1] = len("".join(self.chunks))
+
+        if self._badge_stack and self._badge_stack[-1][0] == tag:
+            _, badge_parts = self._badge_stack.pop()
+            badge_text = re.sub(r"\s+", " ", "".join(badge_parts)).strip()
+            if badge_text:
+                self._add_group_hint(badge_text)
+
+        if tag == self._anchor_tag and self._anchor_depth > 0:
+            self._anchor_depth -= 1
+            if self._anchor_depth == 0:
+                self.links.append({
+                    "href": self._anchor_href, "text": "".join(self._anchor_text_parts),
+                    "fn": getattr(self, "_anchor_fn", ""),
+                })
+                self._anchor_href = None
+                self._anchor_text_parts = []
+
+        if tag in ("td", "th") and self._table_depth:
+            self._close_open_cell()
+        elif tag == "tr" and self._table_depth:
+            if self._table_stack and self._row is not None:
+                self._table_stack[-1].append(self._row)
+            self._row = None
+        elif tag == "caption" and self._caption_depth > 0:
+            self._caption_depth -= 1
+            if self._caption_depth == 0:
+                caption_text = re.sub(r"\s+", " ", "".join(self._caption_parts)).strip()
+                if caption_text and self._table_caption_stack:
+                    self._table_caption_stack[-1] = caption_text
+        elif tag == "table":
+            if self._table_stack:
+                self._close_open_cell()
+                if self._row:
+                    self._table_stack[-1].append(self._row)
+                self._row = None
+                table_rows = self._table_stack.pop()
+                table_group = self._table_group_stack.pop()
+                table_caption = self._table_caption_stack.pop() if self._table_caption_stack else ""
+                table_popup = self._table_popup_stack.pop() if self._table_popup_stack else False
+                table_lead = self._table_lead_stack.pop() if self._table_lead_stack else ""
+                # A nested table is its own table (a board post whose 내용 cell
+                # holds the real schedule table) — unless it is a small
+                # layout table inside a cell ("국내(대한민국) | 2026.12.15 ~
+                # 12.21"): that text belongs to the enclosing cell, so the
+                # dates keep the outer row (회차) and column (접수기간).
+                inline = self._table_depth > 1 and _is_layout_table(table_rows)
+                if not inline:
+                    self.tables.append(
+                        {"group": table_group, "rows": table_rows, "caption": table_caption, "popup": table_popup,
+                         "lead": table_lead}
+                    )
+            self._table_depth = max(0, self._table_depth - 1)
+            if self._table_depth and self._outer_cell_stack:
+                self._row, self._cell, self._cell_tag = self._outer_cell_stack.pop()
+                if inline and self._cell is not None:
+                    self._cell.append(" " + " ".join(c["text"] for r in table_rows for c in r) + " ")
+        elif not self._table_depth:
+            if tag == "dt" and self._dt_depth > 0:
+                self._dt_depth -= 1
+                if self._dt_depth == 0:
+                    label = re.sub(r"\s+", " ", "".join(self._dt_parts)).strip()
+                    if label:
+                        self._current_dt_label = label
+            elif tag == "dd" and self._dd_depth > 0:
+                self._dd_depth -= 1
+                if self._dd_depth == 0:
+                    text = re.sub(r"\s+", " ", "".join(self._dd_parts)).strip()
+                    if text and self._current_dt_label:
+                        self.labeled_segments.append(
+                            {
+                                "label": self._current_dt_label, "group": self.current_group, "text": text,
+                                "popup": bool(self._popup_stack), "row": self._dl_row,
+                            }
+                        )
+            elif tag == "dl":
+                self._dl_row = ""
+            elif tag in HEADING_TAGS and self._heading_depth > 0:
+                self._heading_depth -= 1
+                if self._heading_depth == 0:
+                    heading_text = re.sub(r"\s+", " ", "".join(self._heading_parts)).strip()
+                    if heading_text and is_generic_schedule_title(heading_text):
+                        self._pending_heading_hints.append(heading_text)
+                    elif heading_text and heading_text != self.current_group:
+                        self._set_group(heading_text)
+                    for hint in self._pending_heading_hints:
+                        self._add_group_hint(hint)
+                    self._pending_heading_hints = []
+
+        if tag in BLOCK_TAGS:
+            self.chunks.append("\n")
+
+    def handle_data(self, data):
+        if self._skip_depth:
+            if self._in_inline_script and self._scripts_size < 300_000:
+                self.scripts.append(data)
+                self._scripts_size += len(data)
+            return
+        if self._title_depth:
+            self._title_parts.append(data)
+            return
+        if self._noise_stack:
+            # Footer text is never an event, but its links (사이트맵...)
+            # still count as links.
+            if len(self._footer_parts) < 200:
+                self._footer_parts.append(data)
+            if self._anchor_depth > 0:
+                self._anchor_text_parts.append(data)
+            return
+        if not self._form_depth and not self._in_chrome():
+            self.main_text_chars += len("".join(data.split()))
+        for entry in self._gtitle_stack:
+            entry[2].append(data)
+        for entry in self._tab_stack:
+            entry[2].append(data)
+        if self._badge_stack:
+            for _, badge_parts in self._badge_stack:
+                badge_parts.append(data)
+        if self._table_depth:
+            if self._caption_depth:
+                self._caption_parts.append(data)
+            elif self._cell is not None:
+                self._cell.append(data)
+            return
+        if self._dt_depth:
+            self._dt_parts.append(data)
+        if self._dd_depth:
+            self._dd_parts.append(data)
+        if self._heading_depth:
+            self._heading_parts.append(data)
+        if not self._dt_depth and not self._dd_depth:
+            self.chunks.append(data)
+        if self._anchor_depth > 0:
+            self._anchor_text_parts.append(data)
+
+    def _set_group(self, name: str) -> None:
+        self.current_group = name
+        self._group_marks.append((len("".join(self.chunks)), name))
+
+    def _in_chrome(self) -> bool:
+        return bool(self._chrome_stack or self._noise_stack or self._popup_stack)
+
+    @property
+    def login_wall(self) -> bool:
+        return self.main_password_input and self.main_text_chars < LOGIN_MAIN_TEXT_MAX
+
+    @property
+    def footer_text(self) -> str:
+        return re.sub(r"\s+", " ", "".join(self._footer_parts)).strip()
+
+    def _close_open_cell(self) -> None:
+        if self._row is not None and self._cell is not None:
+            colspan, rowspan = getattr(self, "_cell_spans", (None, None))
+            self._row.append({
+                "tag": self._cell_tag, "text": "".join(self._cell),
+                "colspan": _span_int(colspan), "rowspan": _span_int(rowspan),
+            })
+        self._cell = None
+        self._cell_tag = None
+
+    def _add_group_hint(self, hint: str) -> None:
+        hint = hint.strip()
+        if not hint:
+            return
+        if self._heading_depth > 0:
+            if hint not in self._pending_heading_hints:
+                self._pending_heading_hints.append(hint)
+            return
+        hints = self._group_hints.setdefault(self.current_group, [])
+        if hint not in hints:
+            hints.append(hint)
+
+    def hint_for_group(self, group: str) -> str:
+        """Literal badge text / "...type...=" link params seen in `group`'s
+        block, joined with ", " in document order — "" if none were found.
+        Never guessed; see BADGE_CLASS_RE/TYPE_PARAM_RE."""
+        hints = self._group_hints.get(group)
+        return ", ".join(hints) if hints else ""
+
+    def get_text(self) -> str:
+        return "".join(self.chunks)
+
+    def grouped_lines(self) -> list[tuple[str, str, bool]]:
+        """[(group, line_text, popup)] for every non-empty line of the
+        general text stream, each tagged with whichever heading was most
+        recently closed before that point in the document (never guessed —
+        "" if none preceded it), and whether the line was emitted inside a
+        popup/modal/layer container (see POPUP_TOKEN_RE)."""
+        text = self.get_text()
+        if self._popup_stack and self._popup_spans:
+            self._popup_spans[-1][1] = len(text)  # unclosed popup runs to the end
+        spans = self._popup_spans
+        marks = self._group_marks
+        mark_idx = 0
+        current_group = ""
+        result = []
+        offset = 0
+        for raw_line in text.split("\n"):
+            while mark_idx < len(marks) and marks[mark_idx][0] <= offset:
+                current_group = marks[mark_idx][1]
+                mark_idx += 1
+            line = re.sub(r"\s+", " ", raw_line).strip()
+            if line:
+                in_popup = any(a <= offset < b for a, b in spans)
+                result.append((current_group, line, in_popup))
+            offset += len(raw_line) + 1
+        return _join_range_lines(result)
+
+
+LAYOUT_TABLE_MAX_ROWS = 2
+LAYOUT_TABLE_MAX_CELLS = 3
+
+
+def _is_layout_table(rows: list[list[dict]]) -> bool:
+    """A table nested in a cell only to lay out one value (≤2 rows, ≤3 cells
+    a row, no header cells) — its text is read as the enclosing cell's."""
+    rows = [r for r in rows if r]
+    return (0 < len(rows) <= LAYOUT_TABLE_MAX_ROWS and all(len(r) <= LAYOUT_TABLE_MAX_CELLS for r in rows)
+            and not any(c.get("tag") == "th" for r in rows for c in r))
+
+
+RANGE_SEP_EDGE_RE = re.compile(r"^(?:~|∼|〜|～|부터)|(?:~|∼|〜|～|부터)$")
+
+
+def _join_range_lines(lines: list[tuple[str, str, bool]]) -> list[tuple[str, str, bool]]:
+    """"2026. 1. 13.(화) 10:00 ~" / "1. 19.(월) 18:00": a line ending (or the
+    next one starting) with a range separator is one range, so the two are
+    read as one line (same group and popup state only)."""
+    out: list[tuple[str, str, bool]] = []
+    for g, line, pop in lines:
+        if out and out[-1][0] == g and out[-1][2] == pop and (
+            RANGE_SEP_EDGE_RE.search(out[-1][1][-2:]) or RANGE_SEP_EDGE_RE.match(line)
+        ):
+            out[-1] = (g, out[-1][1] + " " + line, pop)
+        else:
+            out.append((g, line, pop))
+    return out
+
+
+def _span_int(v) -> int:
+    try:
+        return max(1, min(int(str(v).strip()), 100))
+    except (TypeError, ValueError):
+        return 1
+
+
+def parse_page(html_text: str) -> PageParser:
+    parser = PageParser()
+    try:
+        parser.feed(html_text)
+    except Exception:
+        pass
+    resolve_function_links(parser.links, "".join(parser.scripts))
+    return parser
+
+
+
+
+
+
+TEXT_MAX_CHARS = 120
+
+
+def clip_text(line: str, pos: int, end_pos: int) -> str:
+    """An event's `text`: the whole line/cell when short, else ~50 chars on
+    each side of the date (a board post's paragraph shouldn't be repeated
+    in full per date — that is what made responses balloon)."""
+    if len(line) <= TEXT_MAX_CHARS:
+        return line
+    a, b = max(0, pos - 50), min(len(line), end_pos + 50)
+    return ("…" if a else "") + line[a:b].strip() + ("…" if b < len(line) else "")
+
+
+def context_window(line: str, pos: int, end_pos: int) -> str:
+    """CONTEXT_RADIUS chars of literal text on each side of a date span
+    (inclusive of the span itself) — only ever attached to an event whose
+    `label` came up "" (never guessed), so there's still something to go
+    on. Never fabricates a label from this text."""
+    return line[max(0, pos - CONTEXT_RADIUS) : end_pos + CONTEXT_RADIUS].strip()
+
+
+def extract_line_events(lines: list[tuple], spans_fn) -> list[dict]:
+    """General free-text events: `lines` is [(group, line_text)] or
+    [(group, line_text, popup)] (see PageParser.grouped_lines). `label`
+    is sniffed from the "이름 :" immediately before the date — never
+    guessed, "" if none is found. A line mentioning terms-of-service,
+    privacy-policy, enactment, or notice/posting dates is dropped
+    entirely — those are never real exam dates."""
+    events = []
+    for group, line, *rest in lines:
+        popup = bool(rest and rest[0])
+        if is_boilerplate(line):
+            continue
+        for sp in spans_fn(line):
+            label = sniff_label(line[: sp.pos])
+            ev = {
+                "group": group, "label": label, "row": "",
+                "start": sp.start, "end": sp.end, "text": clip_text(line, sp.pos, sp.end_pos),
+                "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
+            }
+            if not label:
+                ev["context"] = context_window(line, sp.pos, sp.end_pos)
+            if popup:
+                ev["popup"] = True
+            events.append(ev)
+    return events
+
+
+def extract_labeled_segment_events(segments: list[dict], spans_fn) -> list[dict]:
+    """정의 목록 (dl/dt/dd) events: each dd's text, labeled by its dt."""
+    events = []
+    for seg in segments:
+        text, label = seg["text"], seg["label"]
+        if is_boilerplate(text) or is_boilerplate(label):
+            continue
+        for sp in spans_fn(text):
+            # label always comes from the dt here, never "" — no context needed.
+            ev = {
+                "group": seg["group"], "label": label, "row": seg.get("row", ""),
+                "start": sp.start, "end": sp.end, "text": clip_text(text, sp.pos, sp.end_pos),
+                "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
+            }
+            if seg.get("popup"):
+                ev["popup"] = True
+            events.append(ev)
+    return events
+
+
+
+
+def table_text_length(tables: list[dict]) -> int:
+    """Non-whitespace character count across all table cells — added back
+    into the JS-only-page length heuristic, since table text is excluded
+    from the general text stream (see PageParser) to avoid duplicating
+    dates between the line-based and table-based extractors."""
+    return sum(len(re.sub(r"\s+", "", cell["text"])) for t in tables for row in t["rows"] for cell in row)
+
+
+def labeled_segment_text_length(segments: list[dict]) -> int:
+    """Same role as table_text_length, for dt/dd-sourced text — also
+    excluded from the general text stream, so it must be added back for
+    the JS-only-page heuristic (otherwise a page built mostly of
+    <dl>/<dt>/<dd> blocks, like HSK's per-session schedule page, could be
+    mistaken for a JS shell with almost no real content)."""
+    return sum(len(re.sub(r"\s+", "", seg["label"] + seg["text"])) for seg in segments)
+
+
+
+
+
+
+def dedup_events(events: list[dict]) -> list[dict]:
+    """Keeps only the first occurrence of each (group, row, label, start,
+    end) combination — document order preserved. Two rounds sharing a date
+    (토픽 IBT 제12회 and 말하기 제10회 both on 3.21) stay two events."""
+    seen = set()
+    out = []
+    for ev in events:
+        key = (ev.get("group", ""), ev.get("row", ""), ev.get("label", ""), ev.get("start"), ev.get("end"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(ev)
+    return out
+
+
+def mark_pairing_uncertain(events: list[dict]) -> None:
+    """pairing_uncertain=True on every labeled event whose (group, row,
+    label) repeats in separate places on the page — e.g. five 성적발표 and
+    two 시험일 under one group with no 회차: nothing says which goes
+    together, so the agent must not pair them up itself. Several dates in
+    one cell ("정기접수: … / 특별추가: …") share their text and don't count."""
+    texts: dict[tuple, set] = {}
+    for ev in events:
+        if ev.get("label"):
+            texts.setdefault((ev.get("group", ""), ev.get("row", ""), ev["label"]), set()).add(ev.get("text"))
+    for ev in events:
+        if ev.get("label") and len(texts[(ev.get("group", ""), ev.get("row", ""), ev["label"])]) > 1:
+            ev["pairing_uncertain"] = True
+
+
+def parse_date_loose(s: str) -> date | None:
+    s = (s or "").strip()
+    m = re.match(r"^(\d{4})[.\-]\s*(\d{1,2})[.\-]\s*(\d{1,2})$", s)
+    if not m:
+        m = re.match(r"^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일$", s)
+    if not m:
+        return None  # e.g. "M월 D일" has no year and can't be safely parsed
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _cache_date(s: str | None) -> str | None:
+    """Normalize a table event's literal date string ("2026.10.31" /
+    "2026-10-31") to ISO YYYY-MM-DD for the schedule cache only — never
+    touches the literal strings returned in the API's `events` field.
+    Falls back to interpret_2digit_year for a bare "26.10.31" — safe to
+    pass verified_official=True unconditionally here since this is only
+    ever called from save_verified_events_to_cache, which has already
+    confirmed the page is verified_official before reaching this point."""
+    d = _dates.iso_to_date(s) or parse_date_loose(s)
+    return d.isoformat() if d else None
+
+
+def save_verified_events_to_cache(
+    events: list[dict], current_url: str, source_type: str | None, exam_name: str | None
+) -> None:
+    """The schedule cache's only automatic writer. Saves every event with
+    a non-empty label — table, dt/dd, or free text alike — as-is (upsert
+    by 시험명+group+회차+항목), including its group_hint (see
+    PageParser.hint_for_group) and year_known, only when this fetch is for
+    an official/default source_type AND the current page is verified_official
+    — source_type="user"/"search" is never trusted here even if the page
+    happens to resolve as verified_official. A cache-write failure must
+    never break the actual /fetch response, hence the broad except.
+
+    `exam_name` is the caller-supplied name (e.g. "HSK 지필"); falls back
+    to a friendly per-domain default (see DEFAULT_EXAM_NAMES), then the
+    bare domain if the site has no configured default. It is only ever
+    used as part of the cache's lookup key — it never touches any date
+    value.
+
+    Two events can share the same (group, row, label) — e.g. a table
+    cell with two date spans ("정기접수: ... 특별추가: ...") — so these are
+    collapsed to the last one (document order) before upserting, one call
+    per key. Upserting every one in sequence would otherwise
+    overwrite-then-immediately-revert the row within a single fetch,
+    writing spurious entries into the history table on every single fetch
+    even when nothing actually changed."""
+    if source_type not in (None, "official"):
+        return
+    hostname = urllib.parse.urlsplit(current_url).hostname or ""
+    if not is_verified_official(hostname):
+        return
+    resolved_exam_name = exam_name.strip() if isinstance(exam_name, str) and exam_name.strip() else default_exam_name(hostname)
+    by_key: dict[tuple[str, str, str], dict] = {}
+    for ev in events:
+        if ev.get("label"):
+            by_key[(ev.get("group", ""), ev.get("row", ""), ev["label"])] = ev
+    for (group, row, label), ev in by_key.items():
+        try:
+            cache_store.upsert_cache_entry(
+                exam_name=resolved_exam_name,
+                group=group,
+                group_hint=ev.get("group_hint", ""),
+                row=row,
+                label=label,
+                start=_cache_date(ev.get("start")),
+                end=_cache_date(ev.get("end")),
+                text=ev.get("text"),
+                source=current_url,
+                year_known=ev.get("year_known"),
+            )
+        except Exception:
+            logger.exception("보관함 저장 실패 (exam_name=%s)", resolved_exam_name)
+
+
+def prioritize_events(events: list[dict], today: date, limit: int) -> tuple[list[dict], int]:
+    """Rows with a start/end date on or after `today` are listed first
+    (document order preserved within each group); events whose date can't
+    be parsed (e.g. "M월 D일", no year) are treated as not-clearly-future.
+    Returns (events capped at `limit`, total count before capping)."""
+    total = len(events)
+    future, other = [], []
+    for ev in events:
+        d = parse_date_loose(ev.get("start")) or parse_date_loose(ev.get("end"))
+        (future if d is not None and d >= today else other).append(ev)
+    return (future + other)[:limit], total
+
+
+def looks_like_login_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    return bool(LOGIN_URL_RE.search(parsed.path)) or bool(LOGIN_URL_RE.search(parsed.netloc))
+
+
+def _in_script_tag(html_text: str, pos: int) -> bool:
+    last_open = html_text.rfind("<script", 0, pos)
+    if last_open == -1:
+        return False
+    last_close = html_text.rfind("</script", 0, pos)
+    return last_open > last_close
+
+
+def _is_commented_out(html_text: str, pos: int) -> bool:
+    """True if `pos` is dead code: after `//` on its own line, or inside a
+    `<!-- -->` block that is NOT the classic "hide this <script> body from
+    old browsers" wrapper (which still executes and is not disabled).
+    A regex-only approximation (we never execute JS) — good enough to skip
+    the common case of a dead redirect left behind in a real comment."""
+    line_start = html_text.rfind("\n", 0, pos) + 1
+    if "//" in html_text[line_start:pos]:
+        return True
+    if _in_script_tag(html_text, pos):
+        return False
+    last_open = html_text.rfind("<!--", 0, pos)
+    last_close = html_text.rfind("-->", 0, pos)
+    return last_open > last_close
+
+
+def detect_soft_redirect(html_text: str, meaningful_len: int) -> tuple[str, str] | None:
+    """Pattern-match (never execute) a meta-refresh, JS location assignment, or a
+    frame/iframe that is plausibly the page's real content, in that priority order.
+    Matches inside comments are ignored.
+
+    Only considered on pages that are already too thin to stand on their own
+    (meaningful_len below the JS-only threshold). A content-rich page can
+    contain a `location.href = ...` buried in a conditional branch we have no
+    way to evaluate without running JS (e.g. an auth check that is false for
+    this particular page) — treating every such page as a redirect would
+    throw away real, already-readable content on a false pretext.
+    """
+    if meaningful_len >= JS_ONLY_TEXT_THRESHOLD:
+        return None
+
+    m = META_REFRESH_RE.search(html_text)
+    if m and not _is_commented_out(html_text, m.start()):
+        return "meta refresh", m.group(1).strip()
+
+    candidates = [
+        (mm.start(), mm.group(1))
+        for mm in JS_LOCATION_ASSIGN_RE.finditer(html_text)
+        if not _is_commented_out(html_text, mm.start())
+    ]
+    candidates += [
+        (mm.start(), mm.group(1))
+        for mm in JS_LOCATION_REPLACE_RE.finditer(html_text)
+        if not _is_commented_out(html_text, mm.start())
+    ]
+    if candidates:
+        candidates.sort(key=lambda c: c[0])
+        return "script redirect", candidates[-1][1].strip()
+
+    for mm in FRAME_SRC_RE.finditer(html_text):
+        if not _is_commented_out(html_text, mm.start()):
+            return "frame/iframe", mm.group(1).strip()
+
+    return None
+
+
+# --- allowlist / SSRF guards ----------------------------------------------
+
+
+# Registered 공식 후보 domains, read once per fetch_page call (see fetch_page);
+# None outside a call, which reads the DB each time.
+_call_approved = threading.local()
+
+
+def _approved_domains() -> set[str]:
+    cached = getattr(_call_approved, "domains", None)
+    if cached is not None:
+        return cached
+    try:
+        return set(cache_store.list_approved_domains())
+    except Exception:
+        logger.exception("승인된 도메인 조회 실패")
+        return set()
+
+
+def get_allowed_domains() -> set[str]:
+    allowed = {d.lower() for d in DEFAULT_ALLOW}
+    for d in os.environ.get("ALLOWED_DOMAINS", "").split(","):
+        d = d.strip().lower()
+        if d:
+            allowed.add(d)
+    return allowed | _approved_domains()
+
+
+def is_domain_allowed(hostname: str, allowed: set[str]) -> bool:
+    hostname = (hostname or "").lower()
+    return any(hostname == a or hostname.endswith("." + a) for a in allowed)
+
+
+derive_base_domain = _official.derive_base_domain
+
+
+# Friendly default 보관함 시험명 per base domain, used only when a /fetch
+# call doesn't pass its own `exam_name` — a caller that does should still
+# prefer the page's own name (e.g. "HSK 지필") over the bare domain.
+DEFAULT_EXAM_NAMES = {
+    "hsk-korea.co.kr": "HSK",
+    "toeic.co.kr": "TOEIC",
+    "toeicswt.co.kr": "TOEIC 스피킹",
+    "opic.or.kr": "OPIc",
+    "teps.or.kr": "TEPS",
+    "jlpt.or.kr": "JLPT",
+    "q-net.or.kr": "Q-Net",
+    "korcham.net": "상공회의소",
+    "historyexam.go.kr": "한국사능력검정시험",
+    "kpc.or.kr": "KPC",
+    "topik.go.kr": "TOPIK",
+    "hanja.re.kr": "한자능력검정",
+    "dataq.or.kr": "SQLD",
+}
+
+
+def default_exam_name(hostname: str) -> str:
+    base = derive_base_domain(hostname)
+    return DEFAULT_EXAM_NAMES.get(base, base)
+
+
+def is_verified_official(hostname: str) -> bool:
+    hostname = (hostname or "").lower()
+    if hostname == "go.kr" or hostname.endswith(".go.kr"):
+        return True
+    return is_domain_allowed(hostname, get_allowed_domains())
+
+
+def unsafe_host_reason(hostname: str) -> str | None:
+    try:
+        infos = socket.getaddrinfo(hostname, 443, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return "도메인을 확인할 수 없습니다"
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return "도메인을 확인할 수 없습니다"
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return "사설 IP 또는 로컬 주소로는 요청할 수 없습니다"
+    return None
+
+
+def validate_url_or_reason(url: str, allowed_override: set[str] | None = None) -> str | None:
+    """allowed_override, when given, replaces the configured allowlist check
+    with membership in that specific set (used by source_type="user"/"search"
+    to scope navigation to the single site the caller originally asked for,
+    instead of the globally configured domain allowlist). https-only and the
+    private-IP/SSRF check always apply regardless."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https":
+        return "https만 허용됩니다"
+    if not parsed.hostname:
+        return "URL 형식이 올바르지 않습니다"
+    if allowed_override is not None:
+        if not is_domain_allowed(parsed.hostname, allowed_override):
+            return "다른 도메인으로 이동할 수 없습니다"
+    else:
+        allowed = get_allowed_domains()
+        if not allowed:
+            return "허용된 도메인이 설정되지 않았습니다"
+        if not is_domain_allowed(parsed.hostname, allowed):
+            return f"허용되지 않는 도메인입니다 (허용: {', '.join(sorted(allowed))})"
+    return unsafe_host_reason(parsed.hostname)
+
+
+# --- fetch orchestration ---------------------------------------------------
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def normalize_url(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.quote(parts.path, safe="/%")
+    query = urllib.parse.quote(parts.query, safe="=&%")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
+
+
+def _result(
+    status: str,
+    source: str,
+    message: str,
+    events: list[dict] | None = None,
+    total_events: int | None = None,
+    links: list[dict] | None = None,
+    verified_official: bool | None = None,
+) -> dict:
+    events = events or []
+    result = {
+        "success": True,
+        "상태": status,
+        "source": source,
+        "fetchedAt": datetime.now(KST).isoformat(),
+        "events": events,
+        "total_events": total_events if total_events is not None else len(events),
+        "verified_official": verified_official,
+    }
+    if links:
+        result["links"] = links
+    if message:
+        result["message"] = message
+    return result
+
+
+def _fail(reason: str) -> dict:
+    return {"success": False, "message": f"요청 실패: {reason}"}
+
+
+# --- site-agnostic pipeline ------------------------------------------------
+#
+# fetch_page() tries, in order, cheapest-first: 0) a previously learned
+# route for this exam_name, 1-2) a plain HTTP fetch with hard/soft redirect
+# following (unchanged from before — see _fetch_static), 3) headless
+# Chromium (rendered HTML, or a same-domain XHR/JSON response it made), 4) a
+# 일정/시행계획/시험안내-labelled PDF link. Each tier only runs if every
+# earlier one produced zero events; whichever tier succeeds decorates and
+# caches its events through the same shared _finalize_events().
+
+try:
+    import headless as _headless
+
+    HEADLESS_AVAILABLE = True
+except Exception:  # pragma: no cover - venv without playwright/chromium
+    _headless = None
+    HEADLESS_AVAILABLE = False
+
+try:
+    import pdf_extract as _pdf_extract
+
+    PDF_AVAILABLE = True
+except Exception:  # pragma: no cover - venv without pdfminer.six
+    _pdf_extract = None
+    PDF_AVAILABLE = False
+
+
+
+def _extract_events_from_page(page: "PageParser", spans_fn) -> tuple[list[dict], bool]:
+    """Runs the table, dt/dd and free-text extractors over an already-parsed
+    page and attaches group_hint. Returns (events, table_present)."""
+    table_events = _tables.extract_table_events(page.tables, spans_fn, sniff_label, is_boilerplate, context_window)
+    labeled_events = extract_labeled_segment_events(page.labeled_segments, spans_fn)
+    line_events = extract_line_events(page.grouped_lines(), spans_fn)
+    all_events = dedup_events(table_events + labeled_events + line_events)
+    for ev in all_events:
+        ev["group_hint"] = page.hint_for_group(ev.get("group", ""))
+    return all_events, bool(table_events)
+
+
+def _fetch_static(
+    url: str, original_url: str, allowed_override: set[str] | None
+) -> tuple[dict | None, "PageParser | None", str, bool, str]:
+    """Steps 1-2: plain HTTP fetch, hard/soft redirect following, login and
+    thin-JS-shell detection — unchanged logic from the original single-
+    tier fetch_page(), just extracted so later pipeline tiers can run when
+    this alone finds nothing.
+
+    Returns (hard_terminal, page, final_url, redirected, reason):
+      - hard_terminal is a ready-to-return dict for the handful of outcomes
+        no later fallback tier should ever be allowed to override
+        (disallowed domain / non-https / private IP, or a detected login
+        wall) — the caller returns this immediately, unchanged.
+      - Otherwise hard_terminal is None. `page` is set when a plain fetch
+        actually got back readable HTML (even a thin one, even with zero
+        dates in it) — None when the fetch itself didn't get that far
+        (HTTP error, timeout, non-HTML response, too-large body, a
+        JS-shell-thin page) — in which case `reason` is a Korean message
+        explaining why, used as the final 읽을 수 없음 message if every
+        later tier also comes up empty.
+    """
+
+    def verified(cur: str) -> bool:
+        return is_verified_official(urllib.parse.urlsplit(cur).hostname)
+
+    opener = urllib.request.build_opener(_NoRedirect)
+    http_redirects_used = 0
+    soft_redirects_used = 0
+    current_url = url
+    redirected = False
+
+    while True:
+        reason = validate_url_or_reason(current_url, allowed_override)
+        if reason:
+            return _fail(reason), None, current_url, redirected, reason
+
+        if looks_like_login_url(current_url):
+            return (
+                _result("로그인 필요", original_url, "로그인 페이지로 이동이 감지됐습니다", verified_official=verified(current_url)),
+                None, current_url, redirected, "",
+            )
+
+        req = urllib.request.Request(current_url, headers=REQUEST_HEADERS)
+        _polite_wait(current_url)
+        try:
+            resp = opener.open(req, timeout=_timeout())
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                if http_redirects_used >= MAX_REDIRECTS:
+                    return _fail("리다이렉트가 너무 많습니다"), None, current_url, redirected, "리다이렉트가 너무 많습니다"
+                location = e.headers.get("Location")
+                if not location:
+                    reason = f"리다이렉트 응답에 Location이 없습니다 (status={e.code})"
+                    return None, None, current_url, redirected, reason
+                current_url = normalize_url(urllib.parse.urljoin(current_url, location))
+                http_redirects_used += 1
+                redirected = True
+                continue
+            if e.code in (401, 403):
+                return (
+                    _result("로그인 필요", original_url, f"접근 권한이 필요합니다 (HTTP {e.code})", verified_official=verified(current_url)),
+                    None, current_url, redirected, "",
+                )
+            reason = f"HTTP 오류 (status={e.code})"
+            return None, None, current_url, redirected, reason
+        except TimeoutError:
+            return None, None, current_url, redirected, "요청 시간이 초과되었습니다"
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, TimeoutError):
+                return None, None, current_url, redirected, "요청 시간이 초과되었습니다"
+            return None, None, current_url, redirected, f"연결 실패: {e.reason}"
+
+        with resp:
+            content_type = resp.headers.get("Content-Type", "")
+            if content_type and "html" not in content_type.lower() and "xml" not in content_type.lower():
+                reason = f"HTML 응답이 아닙니다 (Content-Type: {content_type})"
+                return None, None, current_url, redirected, reason
+
+            body = resp.read(MAX_RESPONSE_BYTES + 1)
+            if _documents.sniff_kind(body[:64] if not body.startswith(b"PK") else body):
+                # A PDF/HWP served without a proper Content-Type — never
+                # parse it as HTML (its metadata would turn into "dates").
+                return None, None, current_url, redirected, "HTML 응답이 아닙니다 (문서 파일)"
+            if len(body) > MAX_RESPONSE_BYTES:
+                return None, None, current_url, redirected, "응답 크기가 2MB를 초과했습니다"
+
+            charset = resp.headers.get_content_charset() or "utf-8"
+            try:
+                html_text = body.decode(charset, errors="replace")
+            except LookupError:
+                html_text = body.decode("utf-8", errors="replace")
+
+        page = parse_page(html_text)
+        # page.login_wall is judged by the caller, after event extraction:
+        # a page that yields any schedule event is never a login wall.
+
+        meaningful_len = (
+            len(re.sub(r"\s+", "", page.get_text()))
+            + table_text_length(page.tables)
+            + labeled_segment_text_length(page.labeled_segments)
+        )
+
+        if soft_redirects_used < MAX_SOFT_REDIRECTS:
+            soft = detect_soft_redirect(html_text, meaningful_len)
+            if soft:
+                kind, target = soft
+                next_url = normalize_url(urllib.parse.urljoin(current_url, target))
+                if looks_like_login_url(next_url):
+                    return (
+                        _result("로그인 필요", original_url, "로그인 페이지로 이동이 감지됐습니다", verified_official=verified(current_url)),
+                        None, current_url, redirected, "",
+                    )
+                if validate_url_or_reason(next_url, allowed_override) is None:
+                    logger.info("following a %s within the same site", kind)
+                    current_url = next_url
+                    soft_redirects_used += 1
+                    redirected = True
+                    continue
+
+        if meaningful_len < JS_ONLY_TEXT_THRESHOLD:
+            # Still hand back the parsed shell: its frames/links are leads.
+            return None, page, current_url, redirected, "자바스크립트 렌더링 페이지로 추정되어 본문을 읽을 수 없습니다"
+
+        return None, page, current_url, redirected, ""
+
+
+def scan_json_for_events(data, spans_fn) -> list[dict]:
+    """Recursively walks a parsed JSON structure for string values that
+    contain a date. `label` is never guessed from a JSON key name (too
+    cryptic/arbitrary across real APIs to trust) — every event from here
+    has label="" and a `context` built from a couple of sibling string
+    values in the same object (e.g. OPIc's d_grseqnm="제105회" next to
+    d_started="2026.12.13"), so the row/round name usually still comes
+    through as `row` even without a real label."""
+    events: list[dict] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            date_fields = []
+            text_siblings = []
+            for v in node.values():
+                if isinstance(v, str) and v.strip():
+                    if spans_fn(v):
+                        date_fields.append(v)
+                    elif len(v.strip()) <= 50:
+                        text_siblings.append(v.strip())
+            for raw in date_fields:
+                others = [t for t in text_siblings if t != raw]
+                row = others[0] if others else ""
+                context = ", ".join(t for t in others if t != row)[:60]
+                for sp in spans_fn(raw):
+                    events.append(
+                        {
+                            "group": "", "label": "", "row": row,
+                            "start": sp.start, "end": sp.end, "text": raw,
+                            "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
+                            "context": context,
+                        }
+                    )
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    return events
+
+
+def _event_identity_set(events: list[dict]) -> set[tuple]:
+    return {(ev.get("start"), ev.get("end"), ev.get("row", "")) for ev in events}
+
+
+# --- polite request pacing ------------------------------------------------
+#
+# One fetch_page call may now read up to MAX_PAGES pages of the same site;
+# plain requests to one host are spaced at least MIN_REQUEST_GAP_S apart.
+
+MIN_REQUEST_GAP_S = 0.3
+_call_deadline = threading.local()  # per fetch_page call (one thread per request)
+
+
+def _timeout() -> float:
+    """Per-request timeout: FETCH_TIMEOUT, shrunk to what is left of the
+    current fetch_page call's budget (never below 2s)."""
+    dl = getattr(_call_deadline, "at", None)
+    if dl is None:
+        return FETCH_TIMEOUT
+    return max(2.0, min(FETCH_TIMEOUT, dl - time.monotonic()))
+_pace_lock = threading.Lock()
+_last_request_at: dict[str, float] = {}
+
+
+def _polite_wait(url: str) -> None:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    with _pace_lock:
+        now = time.monotonic()
+        wait = _last_request_at.get(host, 0.0) + MIN_REQUEST_GAP_S - now
+        _last_request_at[host] = max(now, now + wait)
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _fetch_plain_bytes(
+    url: str, http_method: str = "GET", allowed_override: set[str] | None = None, max_bytes: int = MAX_RESPONSE_BYTES,
+) -> bytes | None:
+    """A single plain HTTP request, no cookies, no redirect following —
+    used to verify a headless find is replayable before learning it, and to
+    read a learned route. Same allowlist / private-IP check as every other
+    request. Returns None on any failure."""
+    if validate_url_or_reason(url, allowed_override) is not None:
+        return None
+    _polite_wait(url)
+    req = urllib.request.Request(url, headers=REQUEST_HEADERS, method=http_method)
+    try:
+        with urllib.request.urlopen(req, timeout=_timeout()) as resp:
+            body = resp.read(max_bytes + 1)
+            return None if len(body) > max_bytes else body
+    except Exception:
+        return None
+
+
+# --- link candidates --------------------------------------------------------
+
+EPHEMERAL_PARAM_RE = re.compile(r"netfunnel|jsessionid", re.IGNORECASE)
+
+
+def strip_ephemeral_params(url: str) -> str:
+    """Drops one-time query parameters (NetFunnel queue keys, session ids)
+    so a URL is reusable and learnable."""
+    parts = urllib.parse.urlsplit(url)
+    path = re.sub(r";jsessionid=[^/?#]*", "", parts.path, flags=re.IGNORECASE)
+    query = urllib.parse.urlencode(
+        [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if not EPHEMERAL_PARAM_RE.search(k)]
+    )
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, ""))
+
+
+# Words that make a link worth visiting (text, whitespace removed) …
+LINK_POS_WORDS = ("일정", "시행", "접수", "원서", "연간", "시험안내", "시험일정", "시행일정", "접수일정")
+# … and in its URL path/query (lowercased).
+URL_POS_WORDS = ("schedule", "sched", "calendar", "yearly", "annual", "receipt", "plan")
+# Never worth visiting: login/member/recruiting/FAQ/my-page.
+LINK_NEG_WORDS = ("로그인", "회원", "채용", "faq", "자주하는", "마이페이지", "나의", "로그아웃", "개인정보", "이용약관")
+URL_NEG_WORDS = ("login", "logout", "member", "join", "recruit", "mypage", "faq", "signup")
+SITEMAP_WORDS = ("사이트맵", "sitemap")
+# An intro/gate page's way in ("홈페이지 바로가기", /main/mainPage.do):
+# low priority, below any schedule-word link.
+HOME_WORDS = ("홈페이지", "메인", "바로가기", "home", "main")
+HOME_URL_RE = re.compile(r"/(?:main|index|home)[^/]*$|/main/", re.IGNORECASE)
+MENU_LINK_MAX_CHARS = 12
+
+def _norm(s: str | None) -> str:
+    return re.sub(r"\s+", "", s or "").lower()
+
+
+# Exam-name aliases and label kinds live in official.py (shared with approve_domain.py).
+EXAM_ALIASES = _official.EXAM_ALIASES
+exam_token_sets = _official.exam_token_sets
+_label_kind = _official.label_kind
+
+
+def _tokens_match(hay: str, token_sets: list[set[str]]) -> bool:
+    return bool(token_sets) and all(any(alt in hay for alt in alts) for alts in token_sets)
+
+
+def score_link(text: str, url: str, token_sets: list[set[str]]) -> int:
+    t = _norm(text)
+    parts = urllib.parse.urlsplit(url)
+    u = (parts.path + "?" + parts.query).lower()
+    if any(n in t for n in LINK_NEG_WORDS) or any(n in u for n in URL_NEG_WORDS):
+        return -10
+    s = 3 * sum(1 for w in LINK_POS_WORDS if w in t) + sum(1 for w in URL_POS_WORDS if w in u)
+    if token_sets:
+        if _tokens_match(t, token_sets):
+            s += 4
+        elif any(any(alt in t for alt in alts) for alts in token_sets):
+            s += 2
+        if _tokens_match(_norm(urllib.parse.unquote(u)), token_sets):
+            s += 2
+    if any(w in t for w in SITEMAP_WORDS) or "sitemap" in u:
+        s = max(s, 4)
+    if s <= 0 and (any(w in t for w in HOME_WORDS) or HOME_URL_RE.search(parts.path)):
+        return 3
+    if s > 0 and len(t) <= MENU_LINK_MAX_CHARS:
+        s += 2
+    if s > 0 and (_documents.ATTACHMENT_EXT_RE.search(u) or _documents.ATTACHMENT_EXT_RE.search(t)):
+        s += 1
+    return s
+
+
+def is_attachment_link(text: str, url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    return bool(
+        _documents.ATTACHMENT_EXT_RE.search(parts.path)
+        or _documents.ATTACHMENT_EXT_RE.search(urllib.parse.unquote(parts.query))
+        or _documents.ATTACHMENT_EXT_RE.search(text or "")
+    )
+
+
+# --- assessing one page's events ------------------------------------------
+
+def _event_date(ev: dict) -> date | None:
+    return _dates.iso_to_date(ev.get("end")) or _dates.iso_to_date(ev.get("start"))
+
+
+def _event_hay(ev: dict) -> str:
+    return _norm(" ".join(ev.get(k) or "" for k in ("group", "group_hint", "row", "label", "text", "context")))
+
+
+def assess(events: list[dict], exam_name: str | None, page_title: str, today: date, json_sourced: bool = False,
+           site_name: str = "", via_text: str = "") -> dict:
+    """Filtering order shared by every format (noise was already dropped
+    at extraction):
+      1. exam_name filter — keep events whose group/row/label/text/context
+         (plus the page <title>) contain every exam_name token (aliases
+         allowed). Only if none match is the whole page used.
+      2. complete — on the filtered events: an upcoming exam-day-labeled
+         date AND a registration-labeled date, and the exam_name matched.
+      3. score — how good this page is as THE answer (see below).
+    """
+    token_sets = exam_token_sets(exam_name)
+    # Page-level context every event shares: the page <title>, the text of
+    # the link that led here, and the site's own exam name when the site is
+    # dedicated to one exam (hanja.re.kr -> 한자능력검정) — so a single-exam
+    # site's schedule page counts even if it never repeats the exam name,
+    # while a multi-exam site (HSK 지필 vs IBT, KPC ITQ vs GTQ) still needs
+    # the specific name on the page.
+    title_hay = _norm(page_title) + "|" + _norm(via_text) + "|" + _norm(site_name)
+    if token_sets:
+        # Events that name the exam themselves come first (a multi-exam
+        # table: only the SQLD rows); only if none do, page-level context
+        # (title, link text, the site's own exam) decides for all of them.
+        matched = [ev for ev in events if _tokens_match(_event_hay(ev), token_sets)]
+        if not matched:
+            matched = [ev for ev in events if _tokens_match(_event_hay(ev) + "|" + title_hay, token_sets)]
+    else:
+        matched = list(events)
+    exam_matched = bool(matched) if token_sets else True
+    use = matched if matched else list(events)
+
+    labeled = [ev for ev in use if ev.get("label")]
+    upcoming = [ev for ev in use if (d := _event_date(ev)) is not None and d >= today]
+    upcoming_labeled = [ev for ev in upcoming if ev.get("label")]
+    kinds: set[str] = set()
+    for ev in labeled:
+        kinds |= _label_kind(ev["label"])
+    upcoming_exam = any("exam" in _label_kind(ev.get("label", "")) for ev in upcoming_labeled)
+    complete = (not json_sourced) and upcoming_exam and "registration" in kinds and exam_matched
+
+    if json_sourced:
+        usable = bool(upcoming)
+    else:
+        usable = bool(upcoming_labeled) or (bool(labeled) and not any(_event_date(ev) for ev in labeled))
+    score = (
+        min(len(labeled), 20)
+        + 2 * min(len(upcoming_labeled if not json_sourced else upcoming), 15)
+        + (10 if "exam" in kinds else 0)
+        + (10 if "registration" in kinds else 0)
+        + (30 if complete else 0)
+    )
+    if not usable:
+        score = min(score, 5)
+    # Added after the cap: with an exam_name, the right exam (even with only
+    # past dates) beats a page about other exams.
+    if token_sets and exam_matched:
+        score += 100  # larger than any unmatched page can reach
+    return {
+        "events": use, "exam_matched": exam_matched, "complete": complete,
+        "usable": usable, "score": score,
+    }
+
+
+# --- exploring one site ---------------------------------------------------
+
+MAX_PAGES = 8
+EXPLORE_BUDGET_S = 40
+CLICK_MIN_REMAINING_S = 18
+# Once a complete page is found, keep looking for a better one only while
+# it's cheap: few pages so far, time left, and a strong link to try.
+CONTINUE_MAX_PAGES = MAX_PAGES
+CONTINUE_MIN_REMAINING_S = 15
+CONTINUE_MIN_LINK_SCORE = 6
+HEADLESS_MIN_REMAINING_S = 10
+# A schedule read off a main/home page (or the start page) is a widget —
+# usually a slice of the real schedule page. Then, even if complete, up to
+# WIDGET_MAX_LINKS links naming the schedule page are still visited (via the
+# site map, or by clicking menus in headless when no such link is in the
+# HTML), and that page wins when it has at least as many rounds and items.
+WIDGET_PATH_RE = re.compile(r"^/?$|/(?:index|main|home)[^/]*$|/main/|/[A-Za-z]*main\w*(?:\.\w+)?$", re.IGNORECASE)
+WIDGET_LINK_RE = re.compile(r"시험일정|연간일정|시험안내|일정안내|접수일정")
+WIDGET_CLICK_KEYWORDS = ("시험일정", "연간일정", "시험안내", "일정안내", "접수일정")
+WIDGET_MAX_LINKS = 2
+WIDGET_MIN_REMAINING_S = 8
+
+
+def is_widget_path(url: str) -> bool:
+    return bool(WIDGET_PATH_RE.search(urllib.parse.urlsplit(url).path))
+
+
+def _rounds_items(events: list[dict]) -> tuple[int, int]:
+    return len({ev["row"] for ev in events if ev.get("row")}), sum(1 for ev in events if ev.get("label"))
+# 다음 회차 미공고: board links checked for the next round's schedule.
+NOTICE_WORDS = ("공지", "notice", "시행계획", "연간일정", "일정 안내", "일정안내")
+
+
+class _Explorer:
+    """One fetch_page call: visits the start page, then the best-scoring
+    same-site candidate links (incl. javascript:/onclick paths, the site
+    map, PDF/HWP attachments, and — when links run dry — headless menu
+    clicks), up to MAX_PAGES pages within EXPLORE_BUDGET_S, and keeps
+    every page's assessment so the best one can be returned."""
+
+    def __init__(self, url: str, original_url: str, exam_name: str | None,
+                 allowed: set[str], allowed_override: set[str] | None, today: date,
+                 search_rank: int | None = None):
+        self.search_rank = search_rank
+        # official_score of a non-allowlisted start site, set from its first
+        # readable page: {"domain", "score", "reasons", "likely"}.
+        self.official: dict | None = None
+        self.start_url = url
+        self.original_url = original_url
+        self.exam_name = exam_name
+        self.tokens = exam_token_sets(exam_name)
+        self.allowed = allowed
+        self.allowed_override = allowed_override
+        self.today = today
+        self.deadline = time.monotonic() + EXPLORE_BUDGET_S
+        _call_deadline.at = self.deadline
+        self.pages: list[dict] = []          # one entry per visit, in order
+        self.visited_urls: set[str] = set()
+        self.candidates: dict[str, dict] = {}  # url -> {"score", "text", "doc"}
+        self.clicked = False
+        self.widget_visits = 0        # schedule-page links followed off a widget
+        self.widget_sitemap = False   # site map visited to find one
+        self.widget_clicked = False   # headless menu clicks tried to find one
+        self.widget_done = False
+        # Step 0's outcome: None (no route), "ok", "unreadable" (a transient
+        # read failure — the route must not be overwritten because of it),
+        # or "stale" (read fine, nothing usable — already deleted).
+        self.learned_state: str | None = None
+
+    # -- helpers --
+    def is_official(self, host: str) -> bool:
+        """Official-grade parsing/exploration: allowlisted, .go.kr, or a
+        "likely" start site. Saving (보관함/학습 경로) still checks
+        is_verified_official only."""
+        if is_verified_official(host):
+            return True
+        o = self.official
+        return bool(o and o["likely"] and derive_base_domain(host) == o["domain"])
+
+    def verified_value(self, host: str) -> bool | str:
+        if is_verified_official(host):
+            return True
+        return "likely" if self.is_official(host) else False
+
+    def score_official(self, page, final_url: str) -> None:
+        host = urllib.parse.urlsplit(final_url).hostname or ""
+        if self.official is not None or page is None or is_verified_official(host):
+            return
+        domain = derive_base_domain(host)
+        try:
+            linked = cache_store.is_linked_from_official(domain)
+        except Exception:
+            linked = False
+        score, reasons = _official.official_score(
+            host, self.tokens, page.page_title, page.footer_text, page.links, self.search_rank, linked)
+        self.official = {"domain": domain, "score": score, "reasons": reasons, "title": page.page_title,
+                         "likely": score >= _official.LIKELY_THRESHOLD}
+
+    def note_official_links(self, page, final_url: str) -> None:
+        """Remember external domains an allowlisted/.go.kr page links to."""
+        host = urllib.parse.urlsplit(final_url).hostname or ""
+        if page is None or not is_verified_official(host):
+            return
+        src = derive_base_domain(host)
+        targets = set()
+        for link in page.links[:300]:
+            h = urllib.parse.urlsplit(urllib.parse.urljoin(final_url, link.get("href") or "")).hostname
+            if h and derive_base_domain(h) != src and not is_verified_official(h):
+                targets.add(derive_base_domain(h))
+        try:
+            cache_store.record_official_links(src, targets)
+        except Exception:
+            logger.exception("공식 링크 기록 실패")
+
+    def remaining(self) -> float:
+        return self.deadline - time.monotonic()
+
+    def spans_fn(self, verified: bool):
+        today = self.today
+        return lambda text, **kw: _dates.parse_date_spans(text, verified, today, **kw)
+
+    def add_frames(self, page, base: str) -> None:
+        """A frame/iframe is the page's real content (e.g. a frameset
+        main page) — a solid candidate on its own."""
+        for src in getattr(page, "frames", [])[:5]:
+            u = normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(urllib.parse.urljoin(base, src))[0]))
+            parsed = urllib.parse.urlsplit(u)
+            if parsed.scheme == "https" and is_domain_allowed(parsed.hostname or "", self.allowed) and u not in self.candidates:
+                self.candidates[u] = {"score": 6, "text": "", "doc": False}
+
+    def add_links(self, raw_links: list[dict], base: str) -> None:
+        for link in raw_links:
+            href = (link.get("href") or "").strip()
+            text = re.sub(r"\s+", " ", link.get("text") or "").strip()
+            if not href or href.startswith("#") or href.lower().startswith(("javascript:", "mailto:", "tel:")):
+                continue
+            u = normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(urllib.parse.urljoin(base, href))[0]))
+            parsed = urllib.parse.urlsplit(u)
+            if parsed.scheme != "https" or not is_domain_allowed(parsed.hostname or "", self.allowed):
+                continue
+            sc = score_link(text, u, self.tokens)
+            if sc <= 0:
+                continue
+            prev = self.candidates.get(u)
+            if prev is None or sc > prev["score"]:
+                self.candidates[u] = {"score": sc, "text": text, "doc": is_attachment_link(text, u)}
+
+    def next_candidate(self) -> tuple[str, dict] | None:
+        best = None
+        for u, c in self.candidates.items():
+            if u in self.visited_urls:
+                continue
+            if best is None or c["score"] > best[1]["score"]:
+                best = (u, c)
+        return best
+
+    def best_page(self) -> dict | None:
+        scored = [p for p in self.pages if p.get("events")]
+        return max(scored, key=lambda p: p["score"]) if scored else None
+
+    def make_page(self, url: str, final_url: str, method: str, events: list[dict], page, title: str,
+                  json_sourced: bool = False, learned: bool = False) -> dict:
+        host = urllib.parse.urlsplit(final_url).hostname or ""
+        site_name = DEFAULT_EXAM_NAMES.get(derive_base_domain(host), "")
+        via = self.candidates.get(url, {}).get("text", "")
+        a = assess(events, self.exam_name, title, self.today, json_sourced, site_name=site_name, via_text=via)
+        return {
+            "url": url, "final_url": final_url, "method": method, "page": page,
+            "events": a["events"], "exam_matched": a["exam_matched"], "complete": a["complete"],
+            "usable": a["usable"], "score": a["score"], "json_sourced": json_sourced, "learned": learned,
+            "widget": url == self.start_url or is_widget_path(final_url),
+        }
+
+    # -- visiting --
+    def visit_document(self, url: str) -> dict | None:
+        if validate_url_or_reason(url, self.allowed_override) is not None:
+            return None
+        _polite_wait(url)
+        req = urllib.request.Request(url, headers=REQUEST_HEADERS)
+        try:
+            with urllib.request.urlopen(req, timeout=_timeout()) as resp:
+                final = resp.geturl()
+                if validate_url_or_reason(final, self.allowed_override) is not None:
+                    return None
+                body = resp.read(MAX_PDF_BYTES + 1)
+        except Exception:
+            return None
+        if len(body) > MAX_PDF_BYTES:
+            return None
+        kind, text, image_only = _documents.extract_document(body)
+        if kind is None:
+            return None
+        if not text:
+            return {"url": url, "final_url": url, "method": kind, "events": [], "score": 0,
+                    "image_only": image_only, "page": None}
+        verified = self.is_official(urllib.parse.urlsplit(url).hostname or "")
+        lines = [("", re.sub(r"\s+", " ", ln).strip()) for ln in text.split("\n")]
+        lines = [ln for ln in lines if ln[1]]
+        events = dedup_events(extract_line_events(lines, self.spans_fn(verified)))
+        title = self.candidates.get(url, {}).get("text", "")
+        return self.make_page(url, url, kind, events, None, title)
+
+    def visit(self, url: str, doc_hint: bool = False) -> dict | None:
+        """Visits one URL (page or attachment). Returns a page record, or
+        {"hard_terminal": ...} for a login wall / disallowed redirect."""
+        self.visited_urls.add(url)
+        if doc_hint:
+            rec = self.visit_document(url)
+            if rec is not None:
+                self.pages.append(rec)
+            return rec
+
+        hard, page, final_url, redirected, reason = _fetch_static(url, self.original_url, self.allowed_override)
+        if hard is not None:
+            return {"hard_terminal": hard}
+        self.visited_urls.add(final_url)
+        if page is None and reason.startswith("HTML 응답이 아닙니다"):
+            rec = self.visit_document(final_url)
+            if rec is not None:
+                self.pages.append(rec)
+                return rec
+
+        self.score_official(page, final_url)
+        self.note_official_links(page, final_url)
+        verified = self.is_official(urllib.parse.urlsplit(final_url).hostname or "")
+        spans = self.spans_fn(verified)
+        best_rec = None
+        events = _extract_events_from_page(page, spans)[0] if page is not None else []
+        # A deep link sent to an empty intro/main page (a cookie gate:
+        # topik.go.kr 302s every deep link to a blank /index.html whose JS
+        # sets the cookie and goes to the main page) is not that page: the
+        # deep link is rendered instead, reopened once the gate set its
+        # cookie. A redirect to a home page with dates of its own (a "go to
+        # site" link) is just that.
+        gated = bool(redirected and url != self.start_url and not is_widget_path(url)
+                     and is_widget_path(final_url) and not events)
+        if page is not None:
+            if not gated:
+                best_rec = self.make_page(url, final_url, "redirect" if redirected else "html", events, page,
+                                          page.page_title)
+            self.add_links(page.links, final_url)
+            self.add_frames(page, final_url)
+
+        need_headless = (
+            HEADLESS_AVAILABLE and self.remaining() > HEADLESS_MIN_REMAINING_S
+            and (best_rec is None or not best_rec["usable"])
+        )
+        link_page, link_base = page, final_url
+        login_wall = bool(page and page.login_wall)
+        if need_headless:
+            hl = _headless.render_and_sniff(
+                url if gated else final_url, self.allowed,
+                timeout_s=int(max(5, min(HEADLESS_TIMEOUT_S, self.remaining() - 3))), retry_gate=gated,
+            )
+            if hl is not None:
+                hpage = parse_page(hl.html) if hl.html else None
+                login_wall = login_wall or bool(hpage and hpage.login_wall)
+                self.score_official(hpage, hl.final_url)
+                h_verified = self.is_official(urllib.parse.urlsplit(hl.final_url).hostname or "")
+                h_spans = self.spans_fn(h_verified)
+                found = []
+                if hpage is not None:
+                    h_events, _ = _extract_events_from_page(hpage, h_spans)
+                    if h_events:
+                        method = "headless"
+                        replay = _fetch_plain_bytes(hl.final_url, allowed_override=self.allowed_override) if self.remaining() > 4 else None
+                        if replay is not None:
+                            r_events, _ = _extract_events_from_page(parse_page(replay.decode("utf-8", "replace")), h_spans)
+                            if _event_identity_set(r_events) == _event_identity_set(h_events):
+                                method = "html"
+                        found.append(self.make_page(url, hl.final_url, method, h_events, hpage, hpage.page_title))
+                    self.add_links(hpage.links, hl.final_url)
+                    self.add_frames(hpage, hl.final_url)
+                    link_page, link_base = hpage, hl.final_url
+                title = hpage.page_title if hpage is not None else ""
+                for resp in hl.json_responses:
+                    try:
+                        data = json.loads(resp["body"])
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                    j_events = scan_json_for_events(data, h_spans)
+                    if not j_events:
+                        continue
+                    replay_body = (
+                        _fetch_plain_bytes(resp["url"], resp.get("http_method", "GET"), self.allowed_override)
+                        if self.remaining() > 4 else None
+                    )
+                    replay_events = []
+                    if replay_body is not None:
+                        try:
+                            replay_events = scan_json_for_events(json.loads(replay_body.decode("utf-8", "replace")), h_spans)
+                        except (json.JSONDecodeError, UnicodeDecodeError):
+                            replay_events = []
+                    method = "json" if replay_events and _event_identity_set(replay_events) == _event_identity_set(j_events) else "headless"
+                    found.append(self.make_page(url, resp["url"], method, j_events, None, title, json_sourced=True))
+                for rec in found:
+                    if best_rec is None or rec["score"] > best_rec["score"]:
+                        best_rec = rec
+
+        # Judged only now: a JS shell whose static HTML is just a login box
+        # may still render a schedule in headless.
+        if login_wall and not (best_rec and best_rec["events"]):
+            return {"hard_terminal": _result(
+                "로그인 필요", self.original_url, "로그인 폼이 감지됐습니다",
+                verified_official=self.verified_value(urllib.parse.urlsplit(final_url).hostname or ""))}
+        if best_rec is None:
+            best_rec = {"url": url, "final_url": final_url, "method": "", "events": [], "score": 0,
+                        "page": link_page, "reason": reason}
+        best_rec["link_page"], best_rec["link_base"] = link_page, link_base
+        best_rec.setdefault("reason", reason)
+        self.pages.append(best_rec)
+        return best_rec
+
+    def visit_learned(self, route: dict) -> dict | None:
+        """A learned route, read with one plain request (it was only ever
+        learned because that works). None if unreadable this time; a route
+        that reads fine but no longer has usable events is deleted."""
+        self.visited_urls.add(route["url"])
+        if route["method"] == "headless":
+            # Only ever learned for a schedule page found past a widget that
+            # plain requests can't read (see _maybe_learn).
+            hl = (_headless.render_and_sniff(route["url"], self.allowed, timeout_s=HEADLESS_TIMEOUT_S, retry_gate=True)
+                  if HEADLESS_AVAILABLE else None)
+            body = hl.html.encode() if hl and hl.html and not is_widget_path(hl.final_url) else None
+        else:
+            body = _fetch_plain_bytes(route["url"], route.get("http_method", "GET"))
+        if body is None:
+            self.learned_state = "unreadable"
+            return None
+        verified = is_verified_official(urllib.parse.urlsplit(route["url"]).hostname or "")
+        spans = self.spans_fn(verified)
+        if route["method"] == "json":
+            try:
+                events = scan_json_for_events(json.loads(body.decode("utf-8", "replace")), spans)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                events = []
+            rec = self.make_page(route["url"], route["url"], "json", events, None, "", json_sourced=True, learned=True)
+        else:
+            page = parse_page(body.decode("utf-8", "replace"))
+            events, _ = _extract_events_from_page(page, spans)
+            method = "headless" if route["method"] == "headless" else "html"
+            rec = self.make_page(route["url"], route["url"], method, events, page, page.page_title, learned=True)
+            self.add_links(page.links, route["url"])
+        if not rec["events"] or not rec["usable"]:
+            self.learned_state = "stale"
+            cache_store.delete_learned_route(self.exam_name)
+            return None
+        self.learned_state = "ok"
+        cache_store.touch_learned_route_success(self.exam_name)
+        self.pages.append(rec)
+        return rec
+
+    def done(self) -> bool:
+        best = self.best_page()
+        return bool(best and best["complete"] and best["exam_matched"])
+
+    def explore(self) -> dict | None:
+        """Returns a hard_terminal dict if the START page is a login wall /
+        disallowed; otherwise None (results are in self.pages)."""
+        first = self.visit(self.start_url)
+        if first is not None and "hard_terminal" in first:
+            return first["hard_terminal"]
+        while len(self.pages) < MAX_PAGES + WIDGET_MAX_LINKS and self.remaining() > 5:
+            if self.done() and self.widget_pending():
+                if self.follow_widget((first or {}).get("link_base") or self.start_url):
+                    continue
+                self.widget_done = True
+            if len(self.pages) >= MAX_PAGES:
+                break
+            nxt = self.next_candidate()
+            if self.done() and (
+                len(self.pages) >= CONTINUE_MAX_PAGES or self.remaining() < CONTINUE_MIN_REMAINING_S
+                or nxt is None or nxt[1]["score"] < CONTINUE_MIN_LINK_SCORE
+            ):
+                break
+            if (nxt is None or nxt[1]["score"] < 3) and not self.clicked and HEADLESS_AVAILABLE \
+                    and self.remaining() > CLICK_MIN_REMAINING_S:
+                # Links ran dry (or only weak ones are left): click the start
+                # page's schedule menu items in headless and follow those.
+                self.clicked = True
+                base = (first or {}).get("link_base") or self.start_url
+                for c in _headless.click_discover(base, self.allowed, timeout_s=int(min(30, self.remaining() - 3))):
+                    u = normalize_url(strip_ephemeral_params(c["url"]))
+                    if u not in self.visited_urls:
+                        self.candidates[u] = {"score": 8, "text": c["text"], "doc": False}
+                continue
+            if nxt is None:
+                break
+            u, c = nxt
+            rec = self.visit(u, doc_hint=c["doc"])
+            if rec is not None and "hard_terminal" in rec:
+                continue  # a login wall on one followed link doesn't stop the others
+        return None
+
+    def notice_links(self, limit: int = 2) -> list[str]:
+        """Same-site 공지/게시판-ish links seen on any visited page, not yet
+        visited: best score_link first, then first seen."""
+        base = derive_base_domain(urllib.parse.urlsplit(self.start_url).hostname or "")
+        found: dict[str, int] = {}
+        for p in self.pages:
+            src = p.get("link_page") or p.get("page")
+            for link in getattr(src, "links", [])[:300]:
+                text = re.sub(r"\s+", " ", link.get("text") or "").strip()
+                href = (link.get("href") or "").strip()
+                if not href or href.lower().startswith(("javascript:", "mailto:", "tel:", "#")):
+                    continue
+                u = normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(
+                    urllib.parse.urljoin(p.get("link_base") or p["final_url"], href))[0]))
+                parts = urllib.parse.urlsplit(u)
+                hay = (text + " " + u).lower()
+                if (u in self.visited_urls or u in found or parts.scheme != "https"
+                        or derive_base_domain(parts.hostname or "") != base
+                        or not any(w in hay for w in NOTICE_WORDS)):
+                    continue
+                found[u] = score_link(text, u, self.tokens)
+        return sorted(found, key=lambda u: -found[u])[:limit]  # stable: ties keep first-seen order
+
+    def widget_pending(self) -> bool:
+        """The best page so far is a widget and no real schedule page has
+        been read yet — keep looking (bounded)."""
+        best = self.best_page()
+        if not best or not best.get("widget") or self.widget_done or self.remaining() < WIDGET_MIN_REMAINING_S:
+            return False
+        return self.widget_visits < WIDGET_MAX_LINKS and not any(
+            p.get("events") and not p.get("widget") and p.get("exam_matched") and p.get("usable") for p in self.pages)
+
+    def follow_widget(self, base: str) -> bool:
+        """One step toward the schedule page: a link naming it, else the
+        site map (whose links are then candidates), else headless menu
+        clicks (javascript:/# menus). False when nothing is left to try."""
+        named = sorted(
+            (u for u, c in self.candidates.items()
+             if u not in self.visited_urls and not c["doc"] and WIDGET_LINK_RE.search(_norm(c["text"]))),
+            key=lambda u: -self.candidates[u]["score"])
+        if named:
+            self.widget_visits += 1
+            self.visit(named[0])
+            return True
+        if not self.widget_sitemap:
+            sitemap = next((u for u, c in self.candidates.items() if u not in self.visited_urls and (
+                any(w in _norm(c["text"]) for w in (*SITEMAP_WORDS, "전체메뉴")) or "sitemap" in u.lower())), None)
+            if sitemap:
+                self.widget_sitemap = True
+                self.visit(sitemap)
+                return True
+        if not self.widget_clicked and HEADLESS_AVAILABLE and self.remaining() > CLICK_MIN_REMAINING_S:
+            self.widget_clicked = True
+            found = _headless.click_discover(base, self.allowed, timeout_s=int(min(20, self.remaining() - 3)),
+                                             keywords=WIDGET_CLICK_KEYWORDS)
+            for c in found:
+                u = normalize_url(strip_ephemeral_params(c["url"]))
+                if u not in self.visited_urls:
+                    self.candidates[u] = {"score": 8, "text": c["text"], "doc": False}
+            return bool(found)
+        return False
+
+    def prefer_schedule_page(self, best: dict) -> dict:
+        """When a widget was read: a non-widget page of the same exam with at
+        least as many rounds and items is the answer (even if the widget
+        scored higher), and the widget only adds round items it lacks
+        (from_widget=True). over_widget marks that page (see _maybe_learn)."""
+        widgets = [p for p in self.pages if p.get("widget") and p.get("events") and p.get("exam_matched")]
+        if not widgets:
+            return best
+        widget = best if best.get("widget") else max(widgets, key=lambda p: p["score"])
+        rounds, items = _rounds_items(widget["events"])
+        pages = [p for p in self.pages if p.get("events") and not p.get("widget") and p.get("usable")
+                 and p.get("exam_matched") and all(a >= b for a, b in zip(_rounds_items(p["events"]), (rounds, items)))]
+        if not pages:
+            return best
+        page = best if best in pages else max(pages, key=lambda p: p["score"])
+        have = {(ev.get("start"), ev.get("end")) for ev in page["events"]}
+        # Only a round's schedule item (a 회차 row + an exam/registration/
+        # result label) the page lacks — not a widget's notice or ticker dates.
+        extra = [dict(ev, from_widget=True) for ev in widget["events"]
+                 if ROUND_TITLE_RE.search(ev.get("row") or "") and _label_kind(ev.get("label") or "")
+                 and (ev.get("start"), ev.get("end")) not in have]
+        return dict(page, events=page["events"] + extra, complete=page["complete"] or widget["complete"],
+                    over_widget=True)
+
+    def response_links(self, exclude: str | None) -> list[dict]:
+        ranked = sorted(self.candidates.items(), key=lambda kv: -kv[1]["score"])
+        out = []
+        for u, c in ranked:
+            if u == exclude or not c["text"]:
+                continue
+            out.append({"text": bracket_safe(c["text"]), "url": u})
+            if len(out) >= MAX_LINKS:
+                break
+        return out
+
+
+def _last_round(events: list[dict], today: date) -> dict | None:
+    """The latest exam-day-labeled round, when every exam-day date is
+    past (= 다음 회차 미공고); None if any is today or later, or none."""
+    exam_days = [(d, ev) for ev in events if "exam" in _label_kind(ev.get("label", "")) and (d := _event_date(ev))]
+    if not exam_days or any(d >= today for d, _ in exam_days):
+        return None
+    d, ev = max(exam_days, key=lambda x: x[0])
+    return {"name": ev.get("row") or ev.get("group") or ev.get("label"), "date": d.isoformat()}
+
+
+def dedup_response_events(events: list[dict]) -> list[dict]:
+    """Per (start, end, text): only the most informative events stay —
+    those with label and row (then label, then row); a bare copy of a
+    labeled date goes. Events that rank equally but differ in (row, label)
+    all stay: two rounds on the same day are two facts. Response only —
+    보관함 was already written from the full list."""
+    rank = lambda ev: (bool(ev.get("label")), bool(ev.get("row")))  # noqa: E731
+    top: dict[tuple, tuple] = {}
+    for ev in events:
+        key = (ev.get("start"), ev.get("end"), ev.get("text"))
+        top[key] = max(top.get(key, (False, False)), rank(ev))
+    out, seen = [], set()
+    for ev in events:
+        key = (ev.get("start"), ev.get("end"), ev.get("text"))
+        ident = key + (ev.get("row"), ev.get("label"))
+        if rank(ev) == top[key] and ident not in seen:
+            seen.add(ident)
+            out.append(ev)
+    return out
+
+
+# Same page asked again within RESPONSE_CACHE_S: the start url, or the
+# previous answer's final_url / a visited url, with the same exam_name and
+# source_type. shortcut: in-process dict, per worker — move to the DB if
+# several server processes must share it.
+RESPONSE_CACHE_S = 600
+_response_cache: dict[tuple, tuple[float, dict]] = {}
+_response_cache_lock = threading.Lock()
+
+
+def _cache_key(url: str, exam_name, source_type) -> tuple:
+    name = exam_name.strip() if isinstance(exam_name, str) else ""
+    return normalize_url(url.strip()), name, source_type
+
+
+def _cached_response(url, exam_name, source_type) -> dict | None:
+    if not isinstance(url, str) or not url.strip():
+        return None
+    with _response_cache_lock:
+        hit = _response_cache.get(_cache_key(url, exam_name, source_type))
+    if hit is None or time.monotonic() - hit[0] > RESPONSE_CACHE_S:
+        return None
+    return {**json.loads(json.dumps(hit[1])), "cached": True}
+
+
+def _store_response(url, exam_name, source_type, result: dict) -> None:
+    if not result.get("success") or not isinstance(url, str):
+        return
+    now = time.monotonic()
+    urls = {url, result.get("final_url")} | {v["url"] for v in result.get("visited", [])}
+    with _response_cache_lock:
+        for k in [k for k, (t, _) in _response_cache.items() if now - t > RESPONSE_CACHE_S]:
+            del _response_cache[k]
+        for u in filter(None, urls):
+            _response_cache[_cache_key(u, exam_name, source_type)] = (now, result)
+
+
+# Event keys dropped entirely when empty, instead of being sent as "".
+_OMIT_IF_EMPTY = ("group", "row", "label", "group_hint")
+
+
+def _decorate_and_cache(events: list[dict], final_url: str, source_type: str | None, exam_name: str | None,
+                        save: bool) -> None:
+    for ev in events:
+        ev.setdefault("group_hint", "")
+        ev.setdefault("year_from_2digit", False)
+    if save:
+        save_verified_events_to_cache(events, final_url, source_type, exam_name)
+    for ev in events:
+        if ev.get("context") and ev["context"] == ev.get("text"):
+            del ev["context"]
+        for key in _OMIT_IF_EMPTY:
+            if ev.get(key) == "":
+                del ev[key]
+        for flag in ("year_from_2digit", "year_from_context"):
+            if not ev.get(flag):
+                ev.pop(flag, None)
+
+
+def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool, url: str, method: str,
+                 complete: bool, learned_state: str | None = None, allow_headless: bool = False) -> None:
+    """Only plain-HTTP-replayable results are learned: html, json, and a
+    redirect result (learned as its final URL, read as html). A complete
+    page replaces the route — unless the existing route was only
+    unreadable this time (a transient failure is schedule-watch's to count,
+    not a reason to swap in whatever else was found); an incomplete-but-
+    usable one is saved only when no route exists yet."""
+    if not exam_name or source_type not in (None, "official") or not verified:
+        return
+    if method == "redirect":
+        method = "html"
+    # headless: only a schedule page that beat a main-page widget (re-read
+    # with a render, cookie gate retried) — never a widget.
+    if method not in ("html", "json") and not (allow_headless and method == "headless"):
+        return
+    existing = cache_store.get_learned_route(exam_name)
+    if existing and (not complete or learned_state == "unreadable"):
+        return
+    hostname = urllib.parse.urlsplit(url).hostname or ""
+    cache_store.save_learned_route(exam_name, url, method, hostname)
+
+
+def fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
+               search_rank: int | None = None, retry: bool = False) -> dict:
+    """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
+    a failure isn't counted again; a full success still resolves it."""
+    if not retry and (hit := _cached_response(url, exam_name, source_type)) is not None:
+        return hit
+    _call_approved.domains = _approved_domains()
+    try:
+        result = _fetch_page(url, source_type, exam_name, search_rank)
+        _record_outcome(url, exam_name, result, retry)
+        _store_response(url, exam_name, source_type, result)
+        return json.loads(json.dumps(result))  # the cache keeps its own copy
+    finally:
+        _call_deadline.at = None
+        _call_approved.domains = None
+
+
+def _track_candidate_success(ex: "_Explorer", final_host: str, exam_name: str | None, events: list[dict]) -> None:
+    """공식 후보 bookkeeping: a likely (non-denylisted) domain, or one
+    already registered, gets a success day and its dates (for the daily
+    cross-source check in approve_domain.py --auto)."""
+    domain = derive_base_domain(final_host)
+    try:
+        if ex.verified_value(final_host) == "likely":
+            o = ex.official
+            if _official.is_denied(final_host, o["title"]):
+                return
+            score, reasons, title = o["score"], o["reasons"], o["title"]
+        else:
+            row = cache_store.get_official_candidate(domain)
+            if not row or not row["approved_at"] or row["revoked_at"]:
+                return
+            score, reasons, title = row["score"], [r for r in row["reasons"].split("; ") if r], row["title"]
+        dated = [{**e, "start": _cache_date(e.get("start")), "end": _cache_date(e.get("end"))} for e in events]
+        cache_store.record_official_success(domain, exam_name or "", score, reasons, title, dated)
+    except Exception:
+        logger.exception("공식 후보 기록 실패")
+
+
+def _failure_cause(result: dict) -> str | None:
+    status = result.get("상태")
+    if status in ("읽을 수 없음", "로그인 필요"):
+        return f"{status}: {result.get('message', '')}".rstrip(": ")
+    if status == "읽음":
+        if result.get("exam_matched") is False:
+            return "exam_matched=false"
+        if result.get("status") == "다음 회차 미공고":
+            return None  # the site is fine; the next round just isn't out yet
+        if result.get("complete") is False:
+            return "complete=false"
+    return None
+
+
+def _record_outcome(url, exam_name, result: dict, retry: bool = False) -> None:
+    """실패 사례 bookkeeping (and clearing it on a later full success).
+    Pre-request failures (success=false) aren't recorded. A retry stamps
+    last_retry instead of counting the failure again."""
+    if not isinstance(url, str):
+        return
+    name = exam_name.strip() if isinstance(exam_name, str) else ""
+    try:
+        if retry:
+            cache_store.mark_fetch_retry(name, url)
+        if not result.get("success"):
+            return
+        cause = _failure_cause(result)
+        if cause:
+            if not retry:
+                cache_store.record_fetch_failure(name, url, result.get("final_url") or url, cause)
+            if cause != "complete=false":  # an incomplete-but-read page isn't the site failing
+                cache_store.record_official_failure(derive_base_domain(urllib.parse.urlsplit(url).hostname or ""))
+        else:
+            cache_store.resolve_fetch_failure(name, url)
+    except Exception:
+        logger.exception("실패 사례 기록 실패")
+
+
+def _fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
+                search_rank: int | None = None) -> dict:
+    if not isinstance(url, str) or not url.strip():
+        return _fail("url 값이 올바르지 않습니다")
+    if source_type is not None and source_type not in ("official", "user", "search"):
+        return _fail("source_type 값이 올바르지 않습니다 (official, user 또는 search)")
+    if exam_name is not None and not isinstance(exam_name, str):
+        return _fail("exam_name 값이 올바르지 않습니다")
+    if search_rank is not None and (isinstance(search_rank, bool) or not isinstance(search_rank, int)):
+        return _fail("search_rank 값이 올바르지 않습니다")
+    exam_name = exam_name.strip() if isinstance(exam_name, str) and exam_name.strip() else None
+
+    start_url = normalize_url(url)
+    today = datetime.now(KST).date()
+
+    # source_type="user"/"search", or any start site not on the allowlist:
+    # skip the configured allowlist but stay on the one site the caller
+    # asked for (https, private-IP block and login detection always apply).
+    # Such a site is scored (official_score) and may become "likely".
+    initial_host = urllib.parse.urlsplit(start_url).hostname or ""
+    if source_type in ("user", "search") or not is_domain_allowed(initial_host, get_allowed_domains()):
+        allowed_override: set[str] | None = {derive_base_domain(initial_host)} if initial_host else set()
+    else:
+        allowed_override = None
+    allowed = allowed_override if allowed_override is not None else get_allowed_domains()
+    official_call = source_type in (None, "official")
+
+    pre = validate_url_or_reason(start_url, allowed_override)
+    if pre:
+        return _fail(pre)
+
+    ex = _Explorer(start_url, url, exam_name, allowed, allowed_override, today, search_rank)
+
+    def add_official(result: dict) -> dict:
+        if ex.official is not None:
+            result["official_score"] = ex.official["score"]
+            result["official_signals"] = ex.official["reasons"]
+        return result
+
+    # Step 0: a learned route is simply the first page visited; if it is
+    # already complete for this exam, nothing else is fetched.
+    if exam_name and official_call:
+        route = cache_store.get_learned_route(exam_name)
+        if route:
+            ex.visit_learned(route)
+    if not ex.done():
+        hard = ex.explore()
+        if hard is not None and not ex.best_page():
+            return add_official(hard)
+
+    def record_status(complete: bool, final_url: str | None) -> None:
+        host = urllib.parse.urlsplit(final_url or start_url).hostname or ""
+        if not official_call or not is_verified_official(host):
+            return
+        try:
+            cache_store.set_exam_status(exam_name or default_exam_name(host), complete, url, final_url)
+        except Exception:
+            logger.exception("시험 complete 상태 저장 실패")
+
+    def visited_list() -> list[dict]:
+        return [{"url": p.get("final_url") or p["url"], "score": p.get("score", 0)} for p in ex.pages[:MAX_PAGES + 2]]
+
+    visited = visited_list()
+    best = ex.best_page()
+    if best is None:
+        start_rec = ex.pages[0] if ex.pages else {}
+        if any(p.get("image_only") for p in ex.pages):
+            message = "일정이 이미지로만 제공되어 읽을 수 없습니다 (PDF에 텍스트가 없음)"
+        else:
+            message = start_rec.get("reason") or "일정을 찾지 못했습니다"
+        fail_verified = ex.verified_value(urllib.parse.urlsplit(start_rec.get("final_url") or start_url).hostname or "")
+        result = _result("읽을 수 없음", url, message, links=ex.response_links(None), verified_official=fail_verified)
+        result["complete"] = False
+        result["visited"] = visited
+        record_status(False, start_rec.get("final_url") or start_url)
+        return add_official(result)
+
+    best = ex.prefer_schedule_page(best)
+    final_url = best["final_url"]
+    final_host = urllib.parse.urlsplit(final_url).hostname or ""
+    verified = is_verified_official(final_host)
+    if best["exam_matched"]:
+        _track_candidate_success(ex, final_host, exam_name, best["events"])
+    complete = bool(best["complete"])
+    events = best["events"]
+    mark_pairing_uncertain(events)
+
+    # Saved to 보관함 only when the events are this exam's (or no exam_name
+    # was given) — a page about a different exam never lands under this name.
+    _decorate_and_cache(events, final_url, source_type, exam_name, save=best["exam_matched"])
+    if best["exam_matched"] and (best["usable"] or complete):
+        _maybe_learn(exam_name, source_type, verified, final_url, best["method"], complete, ex.learned_state,
+                     allow_headless=bool(best.get("over_widget")))
+    record_status(complete, final_url)
+
+    # 다음 회차 미공고: every exam day of this exam is past. Check up to 2
+    # 공지/게시판 links for the next round while the crawl budget lasts.
+    last_round = _last_round(events, today) if best["exam_matched"] and not complete else None
+    notice_url, next_events = None, []
+    if last_round:
+        for u in ex.notice_links():
+            if ex.remaining() <= 5:
+                break
+            notice_url = notice_url or u
+            rec = ex.visit(u)
+            if rec and "hard_terminal" not in rec and rec.get("exam_matched"):
+                found = [ev for ev in rec["events"] if (d := _event_date(ev)) and d >= today]
+                if found:
+                    _decorate_and_cache(found, rec["final_url"], source_type, exam_name, save=False)
+                    next_events += found
+                    notice_url = rec["final_url"]
+        visited = visited_list()
+
+    shown = dedup_response_events(events + next_events)
+    capped_events, total_events = prioritize_events(shown, today, MAX_EVENTS)
+    result = _result(
+        "읽음", url, "",
+        events=capped_events, total_events=total_events,
+        verified_official=ex.verified_value(final_host),
+    )
+    add_official(result)
+    result["method"] = best["method"]
+    result["source_kind"] = "widget" if best.get("widget") else "page"
+    if last_round and not next_events:
+        result["status"] = "다음 회차 미공고"
+        result["last_round"] = last_round
+        if notice_url:
+            result["notice_url"] = notice_url
+    else:
+        result["complete"] = complete
+        if next_events:
+            result["notice_url"] = notice_url
+    if exam_name:
+        result["exam_matched"] = best["exam_matched"]
+    if final_url != url and final_url != start_url:
+        result["final_url"] = final_url
+    if best.get("learned"):
+        result["learned_from"] = url
+    result["visited"] = visited
+    if not best["exam_matched"]:
+        result["message"] = f"'{exam_name}'에 해당하는 일정을 찾지 못해 페이지 전체 일정을 반환합니다"
+    elif result.get("status"):
+        result["message"] = (f"마지막 회차({last_round['name']}, {last_round['date']})가 지났고 "
+                             "다음 회차 일정은 아직 공고되지 않았습니다")
+    elif next_events:
+        result["message"] = "지난 회차 일정과 함께, 공지 게시판에서 찾은 다음 회차 일정을 반환합니다"
+    elif not complete:
+        result["message"] = "다가오는 시험일과 접수 일정이 함께 있는 페이지를 찾지 못해, 찾은 것 중 가장 나은 결과를 반환합니다"
+    return result
+
+
+# --- HTTP server --------------------------------------------------------
+
+
+class FetchHandler(BaseHTTPRequestHandler):
+    server_version = "FetchPageTool/1.0"
+
+    def _send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        if self.path != "/fetch":
+            self._send_json(404, {"success": False, "message": "지원하지 않는 경로입니다"})
+            return
+
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            data = json.loads(raw.decode("utf-8")) if raw else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json(400, _fail("요청 본문이 올바른 JSON이 아닙니다"))
+            return
+        if not isinstance(data, dict):
+            self._send_json(400, _fail("요청 본문 형식이 올바르지 않습니다"))
+            return
+
+        logger.info("fetch request received")
+        self._send_json(
+            200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
+                            search_rank=data.get("search_rank"), retry=data.get("retry") is True)
+        )
+
+    def log_message(self, fmt: str, *args) -> None:
+        logger.info("%s - %s", self.address_string(), fmt % args)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="fetch_page tool server")
+    parser.add_argument("--serve", action="store_true", help="run the HTTP server")
+    args = parser.parse_args()
+
+    if not args.serve:
+        parser.print_help()
+        return
+
+    port = int(os.environ.get("PORT", "8787"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), FetchHandler)
+    logger.info("fetch_page tool server listening on port %s", port)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
