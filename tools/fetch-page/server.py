@@ -2328,6 +2328,10 @@ def _track_candidate_success(ex: "_Explorer", final_host: str, exam_name: str | 
         logger.exception("공식 후보 기록 실패")
 
 
+# Read, right exam, nothing upcoming: a normal state, not a 실패 사례.
+NORMAL_STATUSES = ("다음 회차 미공고", "다가오는 일정 없음")
+
+
 def _failure_cause(result: dict) -> str | None:
     status = result.get("상태")
     if status in ("읽을 수 없음", "로그인 필요"):
@@ -2335,8 +2339,8 @@ def _failure_cause(result: dict) -> str | None:
     if status == "읽음":
         if result.get("exam_matched") is False:
             return "exam_matched=false"
-        if result.get("status") == "다음 회차 미공고":
-            return None  # the site is fine; the next round just isn't out yet
+        if result.get("status") in NORMAL_STATUSES:
+            return None  # the site is fine; there's just no upcoming date yet
         if result.get("complete") is False:
             return "complete=false"
     return None
@@ -2498,6 +2502,9 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         result["complete"] = complete
         if next_events:
             result["notice_url"] = notice_url
+        elif not complete and best["exam_matched"] and not any(
+                (d := _event_date(ev)) and d >= today for ev in events):
+            result["status"] = "다가오는 일정 없음"  # right exam, but no date today or later at all
     if exam_name:
         result["exam_matched"] = best["exam_matched"]
     if final_url != url and final_url != start_url:

@@ -48,6 +48,14 @@ REGISTRATION_SOON_DAYS = 14
 NOTE_STALE_DAYS = 30
 MAX_SUGGESTIONS = 3
 TREND_QUERIES = ["청년 고용 형태 변화", "채용 트렌드"]
+# 관심 분야 소식 tabs: category -> query suffix (one naver-search call per tab, so each hit carries its tab)
+NEWS_CATEGORIES = {"기술": "신기술", "정책": "정책", "트렌드": "채용 동향"}
+TIMELINE_WEEKS = 8
+TIMELINE_MAX = 10
+REG_EXCLUDE_RE = re.compile(r"취소|환불|변경|발표")
+# Optional: job_api_test relay for 추천 훈련과정 (both unset → training stays empty with a note, not an error)
+TRAINING_API_URL = os.environ.get("TRAINING_API_URL", "")
+TRAINING_LIMIT = 5
 SEARCH_TERMS = {"자격·어학": "자격증 어학"}  # a 상위 분야 searched by its member words
 
 EXAM_GROUP = "자격·어학"
@@ -300,6 +308,45 @@ def gather_notion() -> tuple[list[dict] | None, list[dict] | None, dict]:
     return schedule, notes, errors
 
 
+def registration_timeline(cache: list[dict], today: date, weeks: int = TIMELINE_WEEKS, limit: int = TIMELINE_MAX) -> list[dict]:
+    """보관함 접수/원서/신청 periods overlapping [today, today + weeks), one row per exam holding its periods
+    (a weekly-round exam would otherwise fill the board); rows ordered by their earliest period end."""
+    horizon = today + timedelta(weeks=weeks)
+    rows: dict[str, dict] = {}
+    for r in cache:
+        s, e = _d(r.get("start")), _d(r.get("end")) or _d(r.get("start"))
+        label = r.get("label") or ""
+        if not (s and e and REG_LABEL_RE.search(label) and not REG_EXCLUDE_RE.search(label) and r.get("year_known", True)):
+            continue
+        if e < today or s >= horizon or e < s:
+            continue
+        row = rows.setdefault(r.get("exam_name") or "", {"exam": r.get("exam_name") or "", "source": r.get("source") or "", "periods": []})
+        p = {"label": label, "start": s.isoformat(), "end": e.isoformat()}
+        if all((q["start"], q["end"]) != (p["start"], p["end"]) for q in row["periods"]):
+            row["periods"].append(p)
+    for row in rows.values():  # overlapping/adjacent rounds (weekly 접수) read as one open stretch
+        merged: list[dict] = []
+        for p in sorted(row["periods"], key=lambda p: (p["start"], p["end"])):
+            if merged and _d(p["start"]) <= _d(merged[-1]["end"]) + timedelta(days=1):
+                merged[-1]["end"] = max(merged[-1]["end"], p["end"])
+            else:
+                merged.append(dict(p))
+        row["periods"] = merged
+    return sorted(rows.values(), key=lambda r: (min(p["end"] for p in r["periods"]), r["exam"]))[:limit]
+
+
+def training_courses(keyword: str) -> list[dict]:
+    """추천 훈련과정 via the job_api_test relay (GET /training/search). Contact fields are left out on purpose."""
+    url = TRAINING_API_URL.rstrip("/") + "/training/search?" + urllib.parse.urlencode({"keyword": keyword, "limit": TRAINING_LIMIT})
+    req = urllib.request.Request(url, headers={"X-API-Key": os.environ.get("TRAINING_API_KEY", "")})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read())
+    if data.get("status") not in ("ok", "no_result"):
+        raise RuntimeError(data.get("reason") or "훈련과정 조회 실패")
+    keep = ("title", "institution", "address", "start_date", "end_date", "delivery", "seats_left_estimate", "detail_url")
+    return [{k: it.get(k) for k in keep} for it in data.get("items") or []]
+
+
 def _exam_names() -> list[str]:
     sys.path.insert(0, TOOLS_DIR)
     import schedule_cache_store as store  # noqa: E402
@@ -375,16 +422,30 @@ def cmd_build() -> dict:
     for field in interests:
         q = SEARCH_TERMS.get(field, field)
         terms = [*q.split(), *(_field_terms(field, exam_names) if field == EXAM_GROUP else [])]
+        news[field] = []
         try:
-            news[field] = news_items(naver_news([q, f"{q} 신기술", f"{q} 채용 동향"]), seen, terms=terms)
+            for cat, suffix in NEWS_CATEGORIES.items():
+                news[field] += [{**it, "category": cat} for it in news_items(naver_news([f"{q} {suffix}"]), seen, terms=terms)]
         except Exception as e:
-            news[field] = []
             errors[f"news:{field}"] = str(e)
     try:
         trends = news_items(naver_news(TREND_QUERIES), seen)
     except Exception as e:
         trends = []
         errors["trends"] = str(e)
+
+    training, training_note = [], ""
+    if not TRAINING_API_URL:
+        training_note = "추천 훈련과정 연결이 설정되지 않았어요 (TRAINING_API_URL)"
+    elif not interests:
+        training_note = "관심 분야를 정하면 맞는 훈련과정을 찾아 드려요"
+    else:
+        try:
+            training = training_courses(interests[0])
+            if not training:
+                training_note = f"'{interests[0]}' 관련 모집 중인 과정이 없어요"
+        except Exception as e:
+            errors["training"] = str(e)
 
     suggestions = []
     if schedule is not None and notes is not None:
@@ -420,6 +481,9 @@ def cmd_build() -> dict:
         "interests": interests,
         "interests_detail": {k: idata.get(k, []) for k in ("auto", "pinned", "blocked")},
         "schedule": upcoming_schedule(schedule, today) if schedule is not None else [],
+        "timeline": registration_timeline(cache, today),
+        "training": training,
+        "training_note": training_note,
         "suggestions": suggestions,
         "news": news,
         "trends": trends,

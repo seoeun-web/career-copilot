@@ -162,16 +162,44 @@ titles, root to leaf) or a direct `page_url`.
 - `mode: "new"` (default): creates a sub-page titled `title` under the
   resolved page. `mode: "append"`: appends `content`'s blocks to the end
   of the resolved page itself (no `title` needed).
-- `content` (markdown) is converted to Notion blocks: headings, bulleted
-  and numbered lists, checkboxes, tables, code blocks, quotes, dividers,
-  and inline `**bold**`.
-- `original`, if given, is appended unmodified inside a trailing "원문"
-  toggle block (only split across blocks for Notion's 2000-char rich-text
-  limit — never altered).
+- `content` (markdown) is converted by `notes_ext.py`: `#`–`###` headings,
+  lists (indent = sub-list), `- [ ]`/`- [x]`, `>` quotes, `> [!note|tip|
+  important|warning|caution]` callouts, `---`, `<details><summary>…</summary>
+  …</details>` toggles, fenced code (language aliases like `py`), tables,
+  `$$…$$` / `$…$` equations, **bold** *italic* ~~strike~~ `code` [link](url),
+  a lone URL line (YouTube → video, Google Maps → embed, else bookmark),
+  `[목차]`, and `:::database 제목` … `:::` around a table → an inline
+  database (1st column title, "상태" select, date columns date; calendar /
+  board views via API 2026-03-11, or `manual_steps` if that fails).
+  Anything else becomes a paragraph and is listed in `warnings` (with the
+  line number).
+- Blocks are sent 100 at a time (nested children appended afterwards when
+  needed); text is split at 2000 chars. If a request fails midway the
+  response says `saved_blocks` / `total_blocks` and where it stopped — the
+  page keeps what was saved.
+- `original` is accepted but **no longer saved** (the "원문" toggle is
+  gone). `action: "remove_original"` deletes the "원문" toggle(s) of an
+  older note.
+- Read / edit (5.0.0): `list_record type="노트 내용"` (page_url or
+  page_path) returns `blocks` — `{index, block_id, type, preview(60)}`,
+  toggle/column contents as `children`, inline databases with
+  `database_id`, `properties` (select options) and `rows` (`row_id`,
+  `values`, first 50). `save_record type="노트"` + `action`:
+  `update_block` (block_id + text/checked → `before`), `delete_blocks`
+  (≤20 block_ids, all checked first → `deleted_content` with a
+  `restore_block`), `remove_original` (`not_found` if none), `add_row` /
+  `update_row` (`values`; select must be an existing option, else
+  `allowed_options`). Every block/row/database must belong to that page
+  (walked up through toggles/columns); `action: "create"` or none = save.
+- Templates: `list_record type="템플릿"` lists `tools/notion-templates`
+  (id, name, description, inputs, preview); `action: "from_template"` +
+  `template_id` + `inputs` creates it under page_path/page_url.
+- Tests: `tests/test_note_blocks.py` (offline), `tests/test_notes_live.py`
+  (real Notion, trashes what it makes).
 
 ## Common
 
-- `content` and `original` are each capped at 3000 characters.
+- `content` is capped at 3000 characters.
 - Every Notion list/query call is paginated to exhaustion (`has_more` /
   `next_cursor`), not just the first page.
 - Failures return `{"success": false, "message": "저장 실패: <reason>"}`

@@ -12,11 +12,18 @@ info:
     by fetch-page's daily job) and "실패 사례" (fetch-page calls that ended
     unreadable/login/incomplete/unmatched) are read-only too. The allowlist
     cannot be changed through this tool.
+    노트 can also be read block by block (list_record type="노트 내용") and
+    partly edited with save_record type="노트" + action (update_block,
+    delete_blocks, remove_original, add_row, update_row), or created from
+    a template (list_record type="템플릿", then action="from_template").
+    block_id/row_id/database_id must come from 노트 내용 results; the server
+    checks they belong to that page and returns the content before the
+    change (before / deleted_content) so it can be undone.
     record_id/page_id from list_record may be passed back for updates.
     Titles in list_record output have [ ] replaced with 「 」 (safe as a
     markdown link label); passing such a title back (e.g. in page_path)
     still matches the original.
-  version: 4.7.0
+  version: 5.0.0
 servers:
   - url: http://host.docker.internal:8788
     description: notion-records server.py --serve, reachable from Dify's Docker containers.
@@ -24,7 +31,7 @@ paths:
   /save_record:
     post:
       operationId: save_record
-      summary: Save, update or delete a 일정 (schedule) row, or save a 노트 (note) page
+      summary: Save, update or delete a 일정 (schedule) row; save, edit or template-create a 노트 (note) page
       requestBody:
         required: true
         content:
@@ -38,9 +45,17 @@ paths:
                   enum: ["일정", "노트"]
                 action:
                   type: string
-                  enum: ["create", "update", "delete"]
+                  enum: ["create", "update", "delete", "update_block", "delete_blocks", "remove_original", "add_row", "update_row", "from_template"]
                   description: >-
-                    일정 only. Defaults to "create". "delete"는 record_id만
+                    노트: 생략(또는 "create")하면 content 저장. "update_block"
+                    (block_id + text 또는 checked), "delete_blocks"(block_ids,
+                    최대 20개), "remove_original"(예전 노트의 "원문" 토글만
+                    삭제, 없으면 not_found), "add_row"(database_id + values),
+                    "update_row"(row_id + values), "from_template"(template_id
+                    + inputs, 저장 위치는 page_path/page_url). 대상 페이지는
+                    page_path 또는 page_url로 지정하고, 수정·삭제 전에 사용자
+                    확인을 받으세요.
+                    일정: "create"(기본), "update", "delete". "delete"는 record_id만
                     필요하며 Notion 페이지를 보관(휴지통) 처리합니다 — 30일
                     안에 Notion 휴지통에서 복구 가능. 일정 DB 소속이 아니거나
                     이미 삭제된 페이지면 "저장 실패: 해당 일정을 찾을 수
@@ -102,7 +117,7 @@ paths:
                   description: 노트. 루트부터 하위로 탐색할 페이지 제목 배열.
                 page_url:
                   type: string
-                  description: 노트. page_path 대신 직접 지정하는 대상 페이지 링크.
+                  description: 노트. page_path 대신 직접 지정하는 대상 페이지 링크 (action이 있으면 그 action의 대상 페이지).
                 mode:
                   type: string
                   enum: ["new", "append"]
@@ -113,11 +128,60 @@ paths:
                 content:
                   type: string
                   maxLength: 3000
-                  description: 노트 본문(마크다운). 최대 3000자.
+                  description: >-
+                    노트 본문(마크다운). 최대 3000자. 지원: # ## ### 제목, - / 1.
+                    목록(들여쓰면 하위 목록), - [ ] / - [x] 체크리스트, > 인용,
+                    > [!note]·[!tip]·[!important]·[!warning]·[!caution] 콜아웃,
+                    --- 구분선, <details><summary>제목</summary>…</details> 토글,
+                    ```언어 코드 블록, 표(머리글 + |---| 줄), $$수식$$ 블록과
+                    $인라인 수식$, **굵게** *기울임* ~~취소선~~ `코드`
+                    [이름](URL), 한 줄에 URL만 있으면 북마크(유튜브는 동영상,
+                    구글 지도는 임베드), [목차], ":::database 제목" 다음 줄부터
+                    ":::"까지의 표는 인라인 데이터베이스(첫 열 제목, "상태" 열
+                    선택지, 날짜 열 날짜, 날짜 열이 있으면 달력·"상태"가 있으면
+                    보드 보기). 지원하지 않는 문법은 문단으로 들어가고
+                    warnings에 적힙니다.
                 original:
                   type: string
-                  maxLength: 3000
-                  description: 노트 원문. 수정 없이 "원문" 토글에 저장됨. 최대 3000자.
+                  deprecated: true
+                  description: 더 이상 저장하지 않음 (보내도 무시됨). 예전 노트의 "원문" 토글은 action="remove_original"로 지울 수 있음.
+                block_id:
+                  type: string
+                  description: 노트 action="update_block". list_record type="노트 내용"의 block_id (children 안의 것도 가능).
+                text:
+                  type: string
+                  description: 노트 action="update_block"의 새 내용 (**굵게**, [이름](URL) 등 인라인 문법 가능). 블록 전체 내용이 이 값으로 바뀜.
+                checked:
+                  type: boolean
+                  description: 노트 action="update_block", to_do 블록 체크 상태.
+                block_ids:
+                  type: array
+                  maxItems: 20
+                  items: { type: string }
+                  description: 노트 action="delete_blocks". 지울 block_id 목록 (최대 20개). 하나라도 그 페이지 블록이 아니면 아무것도 지우지 않음.
+                database_id:
+                  type: string
+                  description: 노트 action="add_row". 노트 내용의 child_database 항목에 있는 database_id.
+                row_id:
+                  type: string
+                  description: 노트 action="update_row". 노트 내용의 rows 안 row_id.
+                values:
+                  type: object
+                  description: >-
+                    노트 action="add_row"/"update_row". {"속성 이름": 값} JSON 객체.
+                    예: {"할 일": "기출 3회", "상태": "예정", "날짜": "2026-12-04", "완료": false}.
+                    선택(select) 속성은 기존 선택지만 가능(없으면 실패하고
+                    allowed_options에 가능한 값), 날짜는 YYYY-MM-DD 또는
+                    YYYY-MM-DD~YYYY-MM-DD.
+                template_id:
+                  type: string
+                  description: 노트 action="from_template". list_record type="템플릿"의 id.
+                inputs:
+                  type: object
+                  description: >-
+                    노트 action="from_template". 템플릿 입력값 {"필드 이름": 값}
+                    JSON 객체 (list_record type="템플릿"의 inputs 참고, 날짜는
+                    YYYY-MM-DD). 예: {"exam_name": "정보처리기사", "exam_date": "2027-03-07"}.
       responses:
         "200":
           description: >-
@@ -158,7 +222,38 @@ paths:
                   cache_key_unlinked:
                     type: string
                     description: action="delete"로 연결이 끊긴 보관함 키 (보관함 데이터 자체는 유지).
-                  before: { type: object }
+                  before:
+                    type: object
+                    description: 일정 update / 노트 update_block(type, text, checked) / update_row(바뀐 속성의 이전 값). 되돌릴 때 사용.
+                  action: { type: string }
+                  warnings:
+                    type: array
+                    items: { type: string }
+                    description: 노트 저장. 지원하지 않아 문단으로 넣은 문법 등 (몇 번째 줄인지 포함).
+                  manual_steps:
+                    type: array
+                    items: { type: string }
+                    description: API로 못 만든 데이터베이스 보기 — 사용자에게 노션에서 직접 하도록 안내.
+                  databases:
+                    type: array
+                    items: { type: object }
+                    description: 노트 저장·템플릿으로 만든 인라인 데이터베이스 (title, database_id).
+                  saved_blocks:
+                    type: integer
+                    description: 노트 저장이 중간에 실패했을 때 이미 저장된 최상위 블록 수 (나머지는 저장 안 됨).
+                  total_blocks: { type: integer }
+                  deleted_content:
+                    type: array
+                    items: { type: object }
+                    description: 노트 delete_blocks/remove_original. 지운 블록의 block_id, type, text, restore_block(되돌리기용).
+                  removed: { type: integer }
+                  not_found:
+                    type: boolean
+                    description: 노트 remove_original — 그 페이지에 "원문" 토글이 없음.
+                  row_id: { type: string }
+                  allowed_options:
+                    type: object
+                    description: "노트 add_row/update_row가 없는 선택지로 실패했을 때 {속성 이름: [가능한 값]}."
                   after: { type: object }
                   need_choice: { type: boolean }
                   missing: { type: boolean }
@@ -177,7 +272,7 @@ paths:
   /list_record:
     post:
       operationId: list_record
-      summary: List 일정 rows, 구분 options, bot-created 노트 pages, or child pages under a path
+      summary: List 일정 rows, 구분 options, bot-created 노트 pages, child pages, a 노트's blocks, or templates
       requestBody:
         required: true
         content:
@@ -188,8 +283,16 @@ paths:
               properties:
                 type:
                   type: string
-                  enum: ["일정", "노트", "페이지", "구분", "보관함", "변경 알림", "학습 경로", "공식 후보", "실패 사례"]
+                  enum: ["일정", "노트", "노트 내용", "템플릿", "페이지", "구분", "보관함", "변경 알림", "학습 경로", "공식 후보", "실패 사례"]
                   description: >-
+                    "노트 내용": page_url 또는 page_path의 페이지 블록을 blocks로
+                    반환 — 최상위 블록마다 index/block_id/type/preview(60자),
+                    토글·단 안은 children, 인라인 데이터베이스(child_database)는
+                    database_id/properties(선택지 포함)/rows(row_id, values; 최대
+                    50행). 여기 나온 id만 save_record 노트 action에 쓸 수 있음.
+                    "템플릿": 파라미터 없이 템플릿 목록 — 행마다 id/name/
+                    description/icon/inputs(name, label, required, type)/
+                    preview(만들어질 제목·데이터베이스와 보기).
                     "구분": 파라미터 없이 일정 DB의 현재 구분 선택지 목록을
                     categories로 반환.
                     "학습 경로": 파라미터 없이 전체 목록 반환, 행마다
@@ -209,7 +312,10 @@ paths:
                 page_path:
                   type: array
                   items: { type: string }
-                  description: 페이지 타입에서 사용. 생략하면 루트 바로 아래를 조회.
+                  description: 페이지 타입에서 사용. 생략하면 루트 바로 아래를 조회. 노트 내용 타입에서는 읽을 페이지 경로.
+                page_url:
+                  type: string
+                  description: 노트 내용 전용. page_path 대신 읽을 페이지 링크.
                 exam_name:
                   type: string
                   description: >-
@@ -257,6 +363,12 @@ paths:
                         checked_at: { type: [string, "null"] }
                   rows:
                     type: array
+                    items:
+                      type: object
+                  page_id: { type: string, description: 노트 내용 전용 }
+                  blocks:
+                    type: array
+                    description: 노트 내용 전용 — {index, block_id, type, preview, children?, database_id?, properties?, rows?}.
                     items:
                       type: object
                   need_choice: { type: boolean }

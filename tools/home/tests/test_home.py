@@ -89,3 +89,26 @@ assert H.news_items(res, seen) == []  # already shown under another field
 res = [{"제목": "취업 특강 개최", "언론사링크": "https://n.kr/1"}, {"제목": "토익 시험 개편", "언론사링크": "https://n.kr/2"}]
 assert [n["title"] for n in H.news_items(res, set(), terms=["자격증", "토익"])] == ["토익 시험 개편"]
 print("ok")
+
+# --- 접수 타임라인 (8주) --------------------------------------------------------
+today = date(2026, 11, 11)
+cache = [
+    {"exam_name": "A", "label": "접수기간", "start": "2026-11-05", "end": "2026-11-14"},   # running → kept
+    {"exam_name": "A", "label": "원서접수", "start": "2026-11-05", "end": "2026-11-14"},   # same bar → deduped
+    {"exam_name": "B", "label": "시험일", "start": "2026-11-20", "end": "2026-11-20"},     # not a 접수 → dropped
+    {"exam_name": "C", "label": "정기접수", "start": "2027-01-10", "end": "2027-01-12"},   # past 8 weeks → dropped
+    {"exam_name": "D", "label": "인터넷접수", "start": "2026-10-01", "end": "2026-11-01"},  # ended → dropped
+    {"exam_name": "E", "label": "추가접수", "start": "2026-12-01", "end": None},           # single day → kept
+    {"exam_name": "F", "label": "접수", "start": "2026-11-30", "end": "2026-12-02", "year_known": False},  # guessed year → dropped
+]
+cache.append({"exam_name": "A", "label": "접수 취소 기간", "start": "2026-11-06", "end": "2026-11-20"})  # not a 접수 → dropped
+cache.append({"exam_name": "A", "label": "추가접수", "start": "2026-11-25", "end": "2026-11-26"})       # 2nd period, same row
+tl = H.registration_timeline(cache, today)
+assert [t["exam"] for t in tl] == ["A", "E"], tl
+assert [(p["start"], p["end"]) for p in tl[0]["periods"]] == [("2026-11-05", "2026-11-14"), ("2026-11-25", "2026-11-26")], tl
+assert tl[1]["periods"] == [{"label": "추가접수", "start": "2026-12-01", "end": "2026-12-01"}]
+assert len(H.registration_timeline(cache, today, limit=1)) == 1
+ov = [{"exam_name": "W", "label": "접수기간", "start": f"2026-11-{d:02d}", "end": f"2026-11-{d + 9:02d}"} for d in (10, 15, 20)]
+ov.append({"exam_name": "W", "label": "접수기간", "start": "2026-12-01", "end": "2026-12-03"})  # gap → separate
+assert [(p["start"], p["end"]) for p in H.registration_timeline(ov, today)[0]["periods"]] == [("2026-11-10", "2026-11-29"), ("2026-12-01", "2026-12-03")]
+print("ok timeline")

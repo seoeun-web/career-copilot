@@ -18,6 +18,7 @@ CASES = [
     ({"success": True, "상태": "로그인 필요", "message": "로그인 폼이 감지됐습니다"}, "로그인 필요: 로그인 폼이 감지됐습니다"),
     ({"success": False, "message": "요청 실패: https만 허용됩니다"}, None),  # pre-request failure: not a 실패 사례
     ({"success": True, "상태": "읽을 수 없음", "message": "요청 시간이 초과되었습니다"}, "읽을 수 없음: 요청 시간이 초과되었습니다"),
+    ({**OK, "complete": False, "status": "다가오는 일정 없음"}, None),  # right exam, no future date: normal
 ]
 for result, want in CASES:
     assert server._failure_cause(result) == want, (result, server._failure_cause(result))
@@ -39,4 +40,13 @@ for u, ts in (("https://a.or.kr/", "2026-11-01T08:00:00+09:00"), ("https://b.or.
     store._run("UPDATE fetch_failure SET last_retry = ? WHERE start_url = ?", (ts, u))
 order = [f["start_url"] for f in store.list_failures_to_retry()]
 assert order == ["https://c.or.kr/", "https://a.or.kr/", "https://b.or.kr/"], order
+
+# exam_matched=false is 소스 교체 필요: kept as unresolved, but never queued for retry.
+server._record_outcome("https://other.or.kr/", "X", {**OK, "exam_matched": False, "complete": False})
+assert "https://other.or.kr/" in [f["start_url"] for f in store.list_fetch_failures(unresolved_only=True)]
+assert "https://other.or.kr/" not in [f["start_url"] for f in store.list_failures_to_retry()]
+
+# A no-upcoming read resolves an earlier failure of the same pair.
+server._record_outcome("https://a.or.kr/", "X", {**OK, "complete": False, "status": "다가오는 일정 없음"})
+assert "https://a.or.kr/" not in [f["start_url"] for f in store.list_fetch_failures(unresolved_only=True)]
 print("ok")

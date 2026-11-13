@@ -131,12 +131,15 @@ paths:
                       be incomplete, and see `links`.
                   status:
                     type: string
-                    enum: ["다음 회차 미공고"]
+                    enum: ["다음 회차 미공고", "다가오는 일정 없음"]
                     description: >-
-                      Replaces `complete`: the exam matched but every
-                      exam-day date is past and no next round was found on
-                      the site's 공지/일정 boards. Tell the user the next
-                      round isn't announced yet; see last_round/notice_url.
+                      다음 회차 미공고 replaces `complete`: the exam matched
+                      but every exam-day date is past and no next round was
+                      found on the site's 공지/일정 boards. Tell the user the
+                      next round isn't announced yet; see
+                      last_round/notice_url. 다가오는 일정 없음 (with
+                      complete=false): the exam matched but no date is today
+                      or later. Neither is a failure.
                   last_round:
                     type: object
                     description: With status — the latest past round.

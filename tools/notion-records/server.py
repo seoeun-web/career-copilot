@@ -35,9 +35,18 @@ from zoneinfo import ZoneInfo
 # ../schedule-watch/watch.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
+import notes_ext  # noqa: E402
+
+_nt_spec = importlib.util.spec_from_file_location(
+    "notion_templates", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "notion-templates", "notion_templates.py"))
+notion_templates = importlib.util.module_from_spec(_nt_spec)
+_nt_spec.loader.exec_module(notion_templates)
 
 NOTION_API_BASE = "https://api.notion.com/v1"
 NOTION_VERSION = "2022-06-28"
+# Only the page reader's multi-source DB fallback uses this; everything else stays on NOTION_VERSION
+# (2025-09-03 moved /databases/{id}/query to /data_sources/{id}/query, which the schedule code relies on).
+NOTION_VERSION_DATA_SOURCES = "2025-09-03"
 MAX_TEXT_LENGTH = 3000
 RICH_TEXT_CHUNK_SIZE = 2000
 MAX_NOTE_LIST = 20
@@ -55,26 +64,6 @@ WEEKDAY_KO = ["월", "화", "수", "목", "금", "토", "일"]
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PAGE_ID_TRAIL_RE = re.compile(r"([0-9a-fA-F]{32})$")
-
-HEADING_RE = re.compile(r"^(#{1,3})\s+(.*)$")
-TODO_RE = re.compile(r"^[-*]\s+\[([ xX])\]\s+(.*)$")
-BULLET_RE = re.compile(r"^[-*]\s+(.*)$")
-NUMBERED_RE = re.compile(r"^\d+\.\s+(.*)$")
-QUOTE_RE = re.compile(r"^>\s?(.*)$")
-DIVIDER_RE = re.compile(r"^-{3,}$")
-TABLE_ROW_RE = re.compile(r"^\|(.+)\|$")
-TABLE_SEP_RE = re.compile(r"^\|?[\s:|-]+\|?$")
-CODE_FENCE_RE = re.compile(r"^```(\w*)\s*$")
-BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
-
-DEFAULT_ANNOTATIONS = {
-    "bold": False,
-    "italic": False,
-    "strikethrough": False,
-    "underline": False,
-    "code": False,
-    "color": "default",
-}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("notion_records")
@@ -111,7 +100,7 @@ def get_notes_root_page_id() -> str:
 # --- low-level Notion client -------------------------------------------------
 
 
-def notion_request(token: str, method: str, path: str, payload: dict | None = None) -> dict:
+def notion_request(token: str, method: str, path: str, payload: dict | None = None, version: str = NOTION_VERSION) -> dict:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
         f"{NOTION_API_BASE}{path}",
@@ -119,7 +108,7 @@ def notion_request(token: str, method: str, path: str, payload: dict | None = No
         method=method,
         headers={
             "Authorization": f"Bearer {token}",
-            "Notion-Version": NOTION_VERSION,
+            "Notion-Version": version,
             "Content-Type": "application/json",
         },
     )
@@ -271,189 +260,9 @@ def source_url(source: str) -> str:
     return m.group(2) if m else source
 
 
-def parse_inline_rich_text(text: str) -> list[dict]:
-    raw_segments: list[tuple[str, bool]] = []
-    pos = 0
-    for m in BOLD_RE.finditer(text):
-        if m.start() > pos:
-            raw_segments.append((text[pos : m.start()], False))
-        raw_segments.append((m.group(1), True))
-        pos = m.end()
-    if pos < len(text) or not raw_segments:
-        raw_segments.append((text[pos:], False))
-
-    result = []
-    for content, bold in raw_segments:
-        result += rich_text_with_links(content, {**DEFAULT_ANNOTATIONS, "bold": bold})
-    return result or [{"type": "text", "text": {"content": ""}, "annotations": dict(DEFAULT_ANNOTATIONS)}]
-
-
-def paragraph_block(text: str) -> dict:
-    return {"object": "block", "type": "paragraph", "paragraph": {"rich_text": parse_inline_rich_text(text)}}
-
-
-def heading_block(text: str, level: int) -> dict:
-    key = f"heading_{level}"
-    return {"object": "block", "type": key, key: {"rich_text": parse_inline_rich_text(text)}}
-
-
-def bulleted_block(text: str) -> dict:
-    return {
-        "object": "block",
-        "type": "bulleted_list_item",
-        "bulleted_list_item": {"rich_text": parse_inline_rich_text(text)},
-    }
-
-
-def numbered_block(text: str) -> dict:
-    return {
-        "object": "block",
-        "type": "numbered_list_item",
-        "numbered_list_item": {"rich_text": parse_inline_rich_text(text)},
-    }
-
-
-def todo_block(text: str, checked: bool) -> dict:
-    return {
-        "object": "block",
-        "type": "to_do",
-        "to_do": {"rich_text": parse_inline_rich_text(text), "checked": checked},
-    }
-
-
-def quote_block(text: str) -> dict:
-    return {"object": "block", "type": "quote", "quote": {"rich_text": parse_inline_rich_text(text)}}
-
-
-def code_block(content: str, language: str) -> dict:
-    return {
-        "object": "block",
-        "type": "code",
-        "code": {"rich_text": [{"type": "text", "text": {"content": content}}], "language": language or "plain text"},
-    }
-
-
-def parse_table_row(line: str) -> list[str]:
-    inner = line.strip().strip("|")
-    return [c.strip() for c in inner.split("|")]
-
-
-def table_block(rows: list[list[str]]) -> dict:
-    width = max(len(r) for r in rows)
-    table_rows = []
-    for r in rows:
-        cells = r + [""] * (width - len(r))
-        table_rows.append(
-            {
-                "object": "block",
-                "type": "table_row",
-                "table_row": {"cells": [parse_inline_rich_text(c) for c in cells]},
-            }
-        )
-    return {
-        "object": "block",
-        "type": "table",
-        "table": {
-            "table_width": width,
-            "has_column_header": True,
-            "has_row_header": False,
-            "children": table_rows,
-        },
-    }
-
-
 def markdown_to_blocks(md: str) -> list[dict]:
-    lines = md.split("\n")
-    blocks: list[dict] = []
-    i, n = 0, len(lines)
-    while i < n:
-        stripped = lines[i].strip()
-
-        if not stripped:
-            i += 1
-            continue
-
-        fence_m = CODE_FENCE_RE.match(stripped)
-        if fence_m:
-            lang = fence_m.group(1) or "plain text"
-            i += 1
-            code_lines = []
-            while i < n and not CODE_FENCE_RE.match(lines[i].strip()):
-                code_lines.append(lines[i])
-                i += 1
-            i += 1
-            blocks.append(code_block("\n".join(code_lines), lang))
-            continue
-
-        if DIVIDER_RE.match(stripped):
-            blocks.append({"object": "block", "type": "divider", "divider": {}})
-            i += 1
-            continue
-
-        todo_m = TODO_RE.match(stripped)
-        if todo_m:
-            blocks.append(todo_block(todo_m.group(2), todo_m.group(1).lower() == "x"))
-            i += 1
-            continue
-
-        heading_m = HEADING_RE.match(stripped)
-        if heading_m:
-            blocks.append(heading_block(heading_m.group(2), len(heading_m.group(1))))
-            i += 1
-            continue
-
-        bullet_m = BULLET_RE.match(stripped)
-        if bullet_m:
-            blocks.append(bulleted_block(bullet_m.group(1)))
-            i += 1
-            continue
-
-        numbered_m = NUMBERED_RE.match(stripped)
-        if numbered_m:
-            blocks.append(numbered_block(numbered_m.group(1)))
-            i += 1
-            continue
-
-        quote_m = QUOTE_RE.match(stripped)
-        if quote_m:
-            blocks.append(quote_block(quote_m.group(1)))
-            i += 1
-            continue
-
-        if TABLE_ROW_RE.match(stripped) and i + 1 < n and TABLE_SEP_RE.match(lines[i + 1].strip()):
-            rows = [parse_table_row(stripped)]
-            i += 2
-            while i < n and TABLE_ROW_RE.match(lines[i].strip()):
-                rows.append(parse_table_row(lines[i].strip()))
-                i += 1
-            blocks.append(table_block(rows))
-            continue
-
-        blocks.append(paragraph_block(stripped))
-        i += 1
-
-    return blocks
-
-
-def original_toggle_block(original_text: str) -> dict:
-    return {
-        "object": "block",
-        "type": "toggle",
-        "toggle": {
-            "rich_text": [{"type": "text", "text": {"content": "원문"}}],
-            "children": [
-                {"object": "block", "type": "paragraph", "paragraph": {"rich_text": [{"type": "text", "text": {"content": c}}]}}
-                for c in chunk_text(original_text, RICH_TEXT_CHUNK_SIZE)
-            ],
-        },
-    }
-
-
-def build_note_blocks(content: str, original: str | None) -> list[dict]:
-    blocks = markdown_to_blocks(content)
-    if original:
-        blocks.append(original_toggle_block(original))
-    return blocks
+    """Note content markdown -> Notion blocks (notes_ext.convert; :::database items left out)."""
+    return notes_ext.blocks_only(notes_ext.convert(md)[0])
 
 
 # --- date helpers --------------------------------------------------------
@@ -1091,30 +900,40 @@ def resolve_page_path(token: str, root_page_id: str, path: list[str], create_mis
     return {"status": "ok", "page_id": current_id}
 
 
-def create_note_page(token: str, parent_id: str, title: str, blocks: list[dict]) -> dict:
-    payload = {
-        "parent": {"page_id": parent_id},
-        "properties": {"title": {"title": [{"type": "text", "text": {"content": title}}]}},
-        "children": blocks,
-    }
-    return notion_request(token, "POST", "/pages", payload)
-
-
-def append_blocks_and_get_page(token: str, page_id: str, blocks: list[dict]) -> dict:
-    notion_request(token, "PATCH", f"/blocks/{page_id}/children", {"children": blocks})
-    return notion_request(token, "GET", f"/pages/{page_id}")
+def resolve_note_target(token: str, root_page_id: str, page_path, page_url, create_missing=False, fail=save_fail):
+    """page_url or page_path -> (page_id, None), or (None, response) for a failure / need_choice / missing."""
+    try:
+        if page_url:
+            target_id = extract_page_id_from_url(page_url)
+            if target_id is None:
+                return None, fail("page_url 형식이 올바르지 않습니다")
+            return target_id, None
+        if page_path is None:
+            return None, fail("page_path 또는 page_url이 필요합니다")
+        if not isinstance(page_path, list) or not all(isinstance(p, str) for p in page_path):
+            return None, fail("page_path 형식이 올바르지 않습니다")
+        resolution = resolve_page_path(token, root_page_id, page_path, create_missing=bool(create_missing))
+    except PermissionError:
+        return None, fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return None, fail(str(e))
+    if resolution["status"] == "ambiguous":
+        return None, {"success": False, "need_choice": True, "level": resolution["level"],
+                      "name": resolution["name"], "candidates": resolution["candidates"]}
+    if resolution["status"] == "missing":
+        return None, {"success": False, "missing": True, "level": resolution["level"], "name": resolution["name"]}
+    return resolution["page_id"], None
 
 
 def save_note_record(token: str, root_page_id: str, page_path, page_url, mode, title, content, original, create_missing) -> dict:
+    """content 마크다운을 블록으로 바꿔 새 하위 페이지(new) 또는 페이지 끝(append)에 저장.
+    original은 받기만 하고 저장하지 않는다 (예전 Dify 프롬프트 호환; "원문" 토글은 더 만들지 않음)."""
     if not isinstance(content, str) or not content.strip():
         return save_fail("content 값이 올바르지 않습니다")
     if len(content) > MAX_TEXT_LENGTH:
         return save_fail(f"content가 {MAX_TEXT_LENGTH}자를 초과했습니다")
-    if original is not None:
-        if not isinstance(original, str):
-            return save_fail("original 값이 올바르지 않습니다")
-        if len(original) > MAX_TEXT_LENGTH:
-            return save_fail(f"original이 {MAX_TEXT_LENGTH}자를 초과했습니다")
+    if original is not None and not isinstance(original, str):
+        return save_fail("original 값이 올바르지 않습니다")
 
     mode = mode or "new"
     if mode not in ("new", "append"):
@@ -1122,49 +941,98 @@ def save_note_record(token: str, root_page_id: str, page_path, page_url, mode, t
     if mode == "new" and (not isinstance(title, str) or not title.strip()):
         return save_fail("title 값이 올바르지 않습니다")
 
-    try:
-        if page_url:
-            target_id = extract_page_id_from_url(page_url)
-            if target_id is None:
-                return save_fail("page_url 형식이 올바르지 않습니다")
-            resolution = {"status": "ok", "page_id": target_id}
-        elif page_path is not None:
-            if not isinstance(page_path, list) or not all(isinstance(p, str) for p in page_path):
-                return save_fail("page_path 형식이 올바르지 않습니다")
-            resolution = resolve_page_path(token, root_page_id, page_path, create_missing=bool(create_missing))
-        else:
-            return save_fail("page_path 또는 page_url이 필요합니다")
-    except PermissionError:
-        return save_fail("접근 권한이 없습니다")
-    except RuntimeError as e:
-        return save_fail(str(e))
-
-    if resolution["status"] == "ambiguous":
-        return {
-            "success": False,
-            "need_choice": True,
-            "level": resolution["level"],
-            "name": resolution["name"],
-            "candidates": resolution["candidates"],
-        }
-    if resolution["status"] == "missing":
-        return {"success": False, "missing": True, "level": resolution["level"], "name": resolution["name"]}
-
-    target_page_id = resolution["page_id"]
-    blocks = build_note_blocks(content, original)
+    target_page_id, failed = resolve_note_target(token, root_page_id, page_path, page_url, create_missing)
+    if failed:
+        return failed
+    items, warnings = notes_ext.convert(content)
 
     try:
         if mode == "new":
-            result = create_note_page(token, target_page_id, title, blocks)
+            page = notion_request(token, "POST", "/pages", {
+                "parent": {"page_id": target_page_id},
+                "properties": {"title": {"title": [{"type": "text", "text": {"content": title}}]}}})
         else:
-            result = append_blocks_and_get_page(token, target_page_id, blocks)
+            page = notion_request(token, "GET", f"/pages/{target_page_id}")
     except PermissionError:
         return save_fail("접근 권한이 없습니다")
     except RuntimeError as e:
         return save_fail(str(e))
 
-    logger.info("note record saved (mode=%s)", mode)
-    return {"success": True, "page_url": result.get("url", "")}
+    w = notes_ext.write(notion_request, token, page["id"], items)
+    out = {"success": "error" not in w, "page_url": page.get("url") or fallback_page_url(page["id"])}
+    if "error" in w:  # part of the content may already be on the page
+        out.update(message=f"저장 실패: {w['error']}", saved_blocks=w["saved_blocks"], total_blocks=w["total_blocks"])
+    for key in ("databases", "manual_steps"):
+        if w[key]:
+            out[key] = w[key]
+    if warnings:
+        out["warnings"] = warnings
+    logger.info("note record saved (mode=%s, blocks=%s/%s)", mode, w["saved_blocks"], w["total_blocks"])
+    return out
+
+
+NOTE_ACTIONS = ("delete_blocks", "update_block", "remove_original", "add_row", "update_row", "from_template")
+
+
+def note_action(token: str, root_page_id: str, data: dict) -> dict:
+    """save_record type="노트" with action: 부분 수정·삭제, DB 행, 템플릿. 대상은 page_url/page_path."""
+    action = data.get("action")
+    if action == "from_template":
+        parent_id, failed = resolve_note_target(token, root_page_id, data.get("page_path"), data.get("page_url"),
+                                                data.get("create_missing", False))
+        if failed:
+            return failed
+        inputs = data.get("inputs") or {}
+        if not isinstance(inputs, dict):
+            return save_fail("inputs는 {필드 이름: 값} 객체여야 합니다")
+        try:
+            r = notion_templates.create(token, data.get("template_id"), inputs, parent_id)
+        except notion_templates.InputError as e:
+            return save_fail(str(e))
+        except notion_templates.NotionError as e:
+            return save_fail(f"Notion API 오류 (status={e.status})")
+        return {"success": True, "action": action, "page_url": r["page_url"],
+                "databases": [{"key": k, "title": d["title"], "database_id": d["database_id"]} for k, d in r["databases"].items()],
+                **({"manual_steps": r["manual_steps"]} if r["manual_steps"] else {})}
+
+    page_id, failed = resolve_note_target(token, root_page_id, data.get("page_path"), data.get("page_url"))
+    if failed:
+        return failed
+    try:
+        if action == "delete_blocks":
+            r = notes_ext.delete_blocks(notion_request, token, page_id, data.get("block_ids"))
+        elif action == "update_block":
+            r = notes_ext.update_block(notion_request, token, page_id, data.get("block_id"), data.get("text"), data.get("checked"))
+        elif action == "remove_original":
+            r = notes_ext.remove_original(notion_request, paginate, token, page_id)
+            if r.get("not_found"):
+                return {"success": False, "not_found": True, "message": "이 페이지에 \"원문\" 토글이 없습니다"}
+        elif action == "add_row":
+            r = notes_ext.add_row(notion_request, token, page_id, data.get("database_id"), data.get("values"))
+        else:
+            r = notes_ext.update_row(notion_request, token, page_id, data.get("row_id"), data.get("values"))
+    except notes_ext.EditError as e:
+        return {**save_fail(e.message), **e.extra}
+    except PermissionError:
+        return save_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return save_fail(str(e))
+    logger.info("note action %s done", action)
+    return {"success": True, "action": action, **r}
+
+
+def read_note_blocks(token: str, root_page_id: str, page_path, page_url) -> dict:
+    """list_record type="노트 내용": 블록 목록 (block_id/row_id는 save_record 노트 action에 그대로 쓴다)."""
+    page_id, failed = resolve_note_target(token, root_page_id, page_path, page_url, fail=list_fail)
+    if failed:
+        return failed
+    try:
+        blocks = notes_ext.read_page(notion_request, paginate, token, page_id)
+    except PermissionError:
+        return list_fail("접근 권한이 없습니다")
+    except RuntimeError as e:
+        return list_fail(str(e))
+    return {"success": True, "page_id": page_id, "총건수": len(blocks), "blocks": blocks}
 
 
 def list_notes(token: str) -> dict:
@@ -1256,6 +1124,200 @@ def list_pages(token: str, root_page_id: str, page_path) -> dict:
     return result
 
 
+# --- page reader for the 8080 page (GET /page, not in the Dify schema) -------
+
+PAGE_MAX_BLOCKS = 400  # stop reading a huge page; the rest is linked
+_MD_PREFIX = {"heading_1": "## ", "heading_2": "### ", "heading_3": "#### ", "bulleted_list_item": "- ",
+              "to_do": "- ", "quote": "> ", "callout": "> "}
+
+
+DB_MAX_ROWS = 20
+DB_MAX_COLS = 6
+
+
+def prop_text(p: dict) -> str:
+    """One Notion property value as short display text."""
+    t = p.get("type")
+    v = p.get(t)
+    if t in ("title", "rich_text"):
+        return rich_text_to_md(v or [])
+    if t in ("select", "status"):
+        return (v or {}).get("name", "")
+    if t == "multi_select":
+        return ", ".join(o.get("name", "") for o in v or [])
+    if t == "checkbox":
+        return "☑" if v else "☐"
+    if t == "date":
+        if not v:
+            return ""
+        return v.get("start", "") + (" ~ " + v["end"] if v.get("end") else "")
+    if t == "people":
+        return ", ".join(x.get("name") or "" for x in v or [])
+    if t == "files":
+        return ", ".join(x.get("name") or "" for x in v or [])
+    if t == "relation":
+        return f"{len(v or [])}개 연결" if v else ""
+    if t == "formula":
+        f = v or {}
+        return prop_text({"type": f.get("type"), f.get("type"): f.get(f.get("type"))}) if f.get("type") in ("date", "checkbox") else str(f.get(f.get("type")) if f.get(f.get("type")) is not None else "")
+    if t == "rollup":
+        r = v or {}
+        return f"{len(r.get('array') or [])}개" if r.get("type") == "array" else str(r.get(r.get("type")) or "")
+    if t == "unique_id":
+        return f"{(v or {}).get('prefix') or ''}{(v or {}).get('number') or ''}"
+    if t in ("created_time", "last_edited_time"):
+        return (v or "")[:10]
+    if t in ("created_by", "last_edited_by"):
+        return (v or {}).get("name") or ""
+    return "" if v is None else str(v)
+
+
+def _rows_to_table(rows: list[dict], has_more: bool) -> list[str]:
+    if not rows:
+        return ["(행이 없어요)"]
+    props = rows[0].get("properties", {})
+    cols = sorted(props, key=lambda k: props[k].get("type") != "title")[:DB_MAX_COLS]
+    cell = lambda x: x.replace("|", "/").replace("\n", " ").strip()  # noqa: E731
+    lines = ["| " + " | ".join(cell(c) for c in cols) + " |", "|" + "---|" * len(cols)]
+    lines += ["| " + " | ".join(cell(prop_text(row["properties"].get(c, {}))) for c in cols) + " |" for row in rows]
+    if has_more:
+        lines.append(f"(앞의 {DB_MAX_ROWS}행만 보여요. 나머지는 Notion에서 확인)")
+    return lines
+
+
+def db_to_md(token: str, db_id: str, title: str) -> str:
+    """A child database's first rows as a markdown table (title column first, at most DB_MAX_COLS columns).
+    A multi-source database (400 on the old query endpoint) is read per data source with the newer API."""
+    head = f"**데이터베이스: {bracket_safe(title)}**"
+    try:
+        r = notion_request(token, "POST", f"/databases/{db_id}/query", {"page_size": DB_MAX_ROWS})
+        body = _rows_to_table(r.get("results") or [], bool(r.get("has_more")))
+    except PermissionError:
+        return head + " (이 DB에 Notion 통합이 연결되어 있지 않아 읽지 못했어요)"
+    except RuntimeError:
+        try:
+            sources = notion_request(token, "GET", f"/databases/{db_id}", version=NOTION_VERSION_DATA_SOURCES).get("data_sources") or []
+            body = []
+            for src in sources:
+                q = notion_request(token, "POST", f"/data_sources/{src['id']}/query", {"page_size": DB_MAX_ROWS},
+                                   version=NOTION_VERSION_DATA_SOURCES)
+                if len(sources) > 1:
+                    body += ["", f"데이터 소스: {bracket_safe(src.get('name') or '이름 없음')}", ""]
+                body += _rows_to_table(q.get("results") or [], bool(q.get("has_more")))
+            if not sources:
+                body = ["(데이터 소스가 없어요)"]
+        except (PermissionError, RuntimeError):
+            return head + " (이 DB를 읽지 못했어요. Notion에서 열어 보세요)"
+    lines = [head, ""] + body
+    return "\n".join(lines + [""])  # blank line so the next block isn't read as a table row
+
+
+def _page_title(page: dict) -> str:
+    for prop in (page.get("properties") or {}).values():
+        if prop.get("type") == "title":
+            return "".join(t.get("plain_text", "") for t in prop.get("title", []))
+    return ""
+
+
+_FILE_LABEL = {"file": "파일", "pdf": "PDF", "video": "동영상", "audio": "오디오"}
+
+
+def _file_url(body: dict) -> str:
+    """URL of an image/file block, whether uploaded to Notion ("file") or linked ("external"); https only."""
+    url = (body.get(body.get("type") or "") or {}).get("url") or ""
+    return url if url.startswith("https://") else ""
+
+
+def _url_name(url: str) -> str:
+    return urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]) if url else ""
+
+
+def blocks_to_md(token: str, block_id: str, depth: int = 0, budget: list | None = None) -> list[str]:
+    """Readable markdown for a page body: headings, lists, to-dos, quotes, code, tables,
+    toggles (children indented), sub-pages by title. Nested children are read 2 levels deep."""
+    budget = budget if budget is not None else [PAGE_MAX_BLOCKS]
+    out: list[str] = []
+    pad = "  " * depth
+    n = 0
+    for b in paginate(token, "GET", f"/blocks/{block_id}/children"):
+        if budget[0] <= 0:
+            out.append(pad + "- …(이후 내용은 Notion에서 확인)")
+            break
+        budget[0] -= 1
+        t = b.get("type", "")
+        body = b.get(t, {}) or {}
+        text = rich_text_to_md(body.get("rich_text", []))
+        if t == "numbered_list_item":
+            n += 1
+            line = f"{pad}{n}. {text}"
+        else:
+            n = 0
+            if t == "to_do":
+                line = f"{pad}- {'☑' if body.get('checked') else '☐'} {text}"
+            elif t in _MD_PREFIX:
+                line = (pad if t.endswith("list_item") or t in ("quote", "callout") else "") + _MD_PREFIX[t] + text
+            elif t == "toggle":
+                line = f"{pad}- **{text}**"
+            elif t == "code":
+                line = "```\n" + "".join(x.get("plain_text", "") for x in body.get("rich_text", [])) + "\n```"
+            elif t == "divider":
+                line = "---"
+            elif t == "child_page":
+                line = f"{pad}- 하위 페이지: **{bracket_safe(body.get('title', ''))}**"
+            elif t == "child_database":
+                line = db_to_md(token, b["id"], body.get("title", ""))
+            elif t == "table":
+                rows = paginate(token, "GET", f"/blocks/{b['id']}/children")
+                cells = [[rich_text_to_md(c).replace("|", "/") for c in (r.get("table_row") or {}).get("cells", [])] for r in rows]
+                if cells:
+                    line = "\n".join(["| " + " | ".join(cells[0]) + " |", "|" + "---|" * len(cells[0])]
+                                     + ["| " + " | ".join(c) + " |" for c in cells[1:]])
+                else:
+                    line = ""
+            elif t == "image":
+                # shortcut: Notion-hosted URLs are signed and expire in ~1 h; reopening the page fetches fresh ones
+                url, cap = _file_url(body), rich_text_to_md(body.get("caption") or [])
+                line = f"{pad}![{cap or '이미지'}]({url})" if url else f"{pad}- 이미지 (주소 없음)"
+            elif t in _FILE_LABEL:
+                url = _file_url(body)
+                name = body.get("name") or rich_text_to_md(body.get("caption") or []) or _url_name(url) or _FILE_LABEL[t]
+                line = f"{pad}- {_FILE_LABEL[t]}: [{name}]({url})" if url else f"{pad}- {_FILE_LABEL[t]} (첨부 없음)"
+            elif t in ("bookmark", "embed", "link_preview"):
+                url = body.get("url", "")
+                line = f"{pad}- {url}" if url else ""
+            else:  # paragraph and anything unknown with text
+                line = pad + text if text else ""
+        out.append(line)
+        if b.get("has_children") and t not in ("child_page", "child_database", "table") and depth < 2:
+            out.extend(blocks_to_md(token, b["id"], depth + 1, budget))
+    return out
+
+
+def read_page(title: str) -> tuple[int, dict]:
+    """Finds the page whose title matches (「」/[] treated alike) among pages shared with the
+    integration and returns its body as markdown."""
+    title = (title or "").strip()
+    if not title or len(title) > 200:
+        return 400, {"success": False, "message": "title 값이 올바르지 않습니다"}
+    try:
+        token = get_notion_token()
+    except ConfigError:
+        return 500, {"success": False, "message": "서버 설정 오류"}
+    want = title.replace("「", "[").replace("」", "]")
+    try:
+        found = paginate(token, "POST", "/search", {"query": want, "filter": {"property": "object", "value": "page"}})
+        page = next((p for p in found if _page_title(p).strip() == want), None)
+        if page is None:
+            return 404, {"success": False, "message": "해당 제목의 Notion 페이지를 찾지 못했습니다"}
+        md = "\n".join(blocks_to_md(token, page["id"])).strip()
+    except PermissionError:
+        return 403, {"success": False, "message": "Notion 접근 권한이 없습니다"}
+    except RuntimeError as e:
+        return 502, {"success": False, "message": f"조회 실패: {e}"}
+    return 200, {"success": True, "title": bracket_safe(_page_title(page)), "url": page.get("url") or fallback_page_url(page["id"]),
+                 "last_edited": page.get("last_edited_time"), "markdown": md or "(내용이 비어 있는 페이지입니다)"}
+
+
 # --- top-level dispatch -------------------------------------------------
 
 
@@ -1306,6 +1368,10 @@ def save_record(data: dict) -> dict:
         except ConfigError as e:
             logger.error("configuration error: %s", e)
             return save_fail("서버 설정 오류")
+        if data.get("action") not in (None, "", "create"):  # "create" = plain save (agents copy 일정's default)
+            if data["action"] not in NOTE_ACTIONS:
+                return save_fail(f"노트 action 값이 올바르지 않습니다 ({', '.join(NOTE_ACTIONS)}; 생략하면 저장)")
+            return note_action(token, root_page_id, data)
         return save_note_record(
             token,
             root_page_id,
@@ -1350,6 +1416,18 @@ def list_record(data: dict) -> dict:
             return list_fail("서버 설정 오류")
         return list_pages(token, root_page_id, data.get("page_path"))
 
+    if rtype == "노트 내용":
+        try:
+            token = get_notion_token()
+            root_page_id = get_notes_root_page_id()
+        except ConfigError as e:
+            logger.error("configuration error: %s", e)
+            return list_fail("서버 설정 오류")
+        return read_note_blocks(token, root_page_id, data.get("page_path"), data.get("page_url"))
+
+    if rtype == "템플릿":
+        return {"success": True, "총건수": len(notion_templates.list_templates()), "rows": notion_templates.list_templates()}
+
     if rtype == "구분":
         try:
             token = get_notion_token()
@@ -1374,7 +1452,7 @@ def list_record(data: dict) -> dict:
     if rtype == "실패 사례":
         return list_fetch_failures_response()
 
-    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 페이지, 구분, 보관함, 변경 알림, 학습 경로, 공식 후보, 실패 사례)")
+    return list_fail("type 값이 올바르지 않습니다 (일정, 노트, 노트 내용, 템플릿, 페이지, 구분, 보관함, 변경 알림, 학습 경로, 공식 후보, 실패 사례)")
 
 
 # --- HTTP server --------------------------------------------------------
@@ -1521,6 +1599,10 @@ class RecordHandler(BaseHTTPRequestHandler):
             return
         if path == "/home":
             self._send_report_json(*home_payload())
+            return
+        if path == "/page":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            self._send_report_json(*read_page((q.get("title") or [""])[0]))
             return
         m = REPORT_DATE_RE.match(path)
         if m:

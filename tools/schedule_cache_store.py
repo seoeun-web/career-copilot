@@ -806,8 +806,10 @@ def list_fetch_failures(limit: int | None = None, unresolved_only: bool = False)
 
 
 def list_failures_to_retry() -> list[dict]:
-    """Unresolved, least recently retried first (never retried = oldest)."""
-    return _run("SELECT * FROM fetch_failure WHERE resolved_at IS NULL "
+    """Unresolved, least recently retried first (never retried = oldest).
+    exam_matched=false is left out: the URL is about another exam, so
+    retrying it can't help — it needs a different source (소스 교체 필요)."""
+    return _run("SELECT * FROM fetch_failure WHERE resolved_at IS NULL AND cause != 'exam_matched=false' "
                 "ORDER BY last_retry IS NOT NULL, last_retry, count DESC")
 
 

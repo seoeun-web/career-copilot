@@ -136,6 +136,9 @@ where the next succeeds.
    `notice_url`); otherwise the response has `status: "다음 회차 미공고"`,
    `last_round: {"name", "date"}` and the board as `notice_url`, instead
    of `complete`. Not a 실패 사례; counts as a 공식 후보 success.
+   If the exam matched but no event is dated today or later (and there's no
+   past exam-day round), the response keeps `complete: false` and adds
+   `status: "다가오는 일정 없음"` — also not a 실패 사례.
 6. **Response dedup**: one event per (start, end, text), the one with
    label and row kept (보관함 still gets every labeled event).
 
@@ -371,7 +374,10 @@ Every `/fetch` that ends 읽을 수 없음, 로그인 필요, `complete: false` 
 start url) — repeats only bump `count`. A call with `"retry": true` (the
 regression run / weekly report re-check) never bumps it, only stamps
 `last_retry`; retries pick the 5 unresolved cases retried longest ago; a later complete, matched call for
-the same pair sets `resolved_at`. notion-records `list_record
+the same pair sets `resolved_at` (so does a 다음 회차 미공고 / 다가오는 일정 없음
+read, which is a normal state). `exam_matched: false` rows are 소스 교체 필요:
+the URL is another exam's page, so they're never retried and the weekly
+report lists them separately. notion-records `list_record
 type="실패 사례"` lists them; `sites_yaml_후보: true` marks resolved ones.
 
 ## Response shape

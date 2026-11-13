@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 92" role="presentation"><style>
+.body{transform-origin:72px 80px;animation:breathe 3.2s ease-in-out infinite}@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.03,1.05)}}
+.z{opacity:0;animation:z 3.6s ease-out infinite}.z2{animation-delay:1.2s}.z3{animation-delay:2.4s}@keyframes z{0%{opacity:0;transform:translate(0,6px)}30%{opacity:1}100%{opacity:0;transform:translate(8px,-10px)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<g class="body" stroke="#1F2440" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+<ellipse cx="76" cy="64" rx="42" ry="22" fill="#fff"/><path d="M114 70q6 16-18 16H52" fill="none" stroke="#1F2440" stroke-width="14"/><path d="M114 70q6 16-18 16H52" fill="none" stroke="#fff" stroke-width="8"/>
+<g transform="translate(-6 14) scale(.8)"><g class="ear-l"><path d="M31 42 35 9 55 28z" fill="#fff"/><path d="M37 34 39 18 49 27z" fill="#F28A4B" stroke="none"/></g><g class="ear-r"><path d="M89 42 85 9 65 28z" fill="#fff"/><path d="M83 34 81 18 71 27z" fill="#F28A4B" stroke="none"/></g><ellipse cx="60" cy="50" rx="33" ry="27" fill="#fff"/><path d="M41 51q6 5 12 0M67 51q6 5 12 0" fill="none"/><path d="M57.5 59.5h5l-2.5 3z" fill="#F4A7A7" stroke="none"/><path d="M55 64q2.5 2.6 5 0q2.5 2.6 5 0" fill="none" stroke-width="1.6"/><path d="M22 56l12 2M22 62l12-1M98 56l-12 2M98 62l-12-1" stroke-width="1.4" fill="none"/></g>
+<ellipse cx="54" cy="80" rx="9" ry="5.5" fill="#fff"/></g>
+<g fill="#9A93C0" font-family="sans-serif" font-weight="700"><text class="z" x="16" y="22" font-size="12">z</text><text class="z z2" x="26" y="14" font-size="14">z</text><text class="z z3" x="8" y="10" font-size="10">z</text></g></svg>
