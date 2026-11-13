@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
+import notion_client  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fetch-page"))
 import official  # noqa: E402  (config/official.yaml: probation_days)
@@ -48,8 +49,6 @@ def in_probation(url: str) -> bool:
     no Notion edits (approve_domain.py --auto)."""
     return cache_store.in_probation(official.derive_base_domain(url), PROBATION_DAYS)
 
-NOTION_API_BASE = "https://api.notion.com/v1"
-NOTION_VERSION = "2022-06-28"
 FETCH_PAGE_URL = os.environ.get("FETCH_PAGE_URL", "http://127.0.0.1:8787/fetch")
 KST = ZoneInfo("Asia/Seoul")
 
@@ -101,46 +100,16 @@ def get_env(name: str) -> str:
     return value
 
 
-# --- Notion client (same minimal pattern as the other tools) ----------------
+# --- Notion client: shared tools/notion_client.py ---------------------------
+# raw_request, not notion_request: callers below catch urllib's HTTPError/URLError.
 
 
 def notion_request(token: str, method: str, path: str, payload: dict | None = None) -> dict:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(
-        f"{NOTION_API_BASE}{path}",
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Notion-Version": NOTION_VERSION,
-            "Content-Type": "application/json",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return notion_client.raw_request(token, method, path, payload)
 
 
 def paginate(token: str, method: str, path: str, payload: dict | None = None) -> list[dict]:
-    results: list[dict] = []
-    cursor = None
-    while True:
-        if method == "GET":
-            sep = "&" if "?" in path else "?"
-            full_path = f"{path}{sep}page_size=100"
-            if cursor:
-                full_path += f"&start_cursor={urllib.parse.quote(cursor)}"
-            page = notion_request(token, "GET", full_path)
-        else:
-            body = dict(payload or {})
-            body["page_size"] = 100
-            if cursor:
-                body["start_cursor"] = cursor
-            page = notion_request(token, method, path, body)
-        results.extend(page.get("results", []))
-        if not page.get("has_more"):
-            break
-        cursor = page.get("next_cursor")
-    return results
+    return notion_client.paginate(token, method, path, payload, request=notion_client.raw_request)
 
 
 def plain_rich_text(props: dict, name: str) -> str:

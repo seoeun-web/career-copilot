@@ -26,7 +26,6 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from zoneinfo import ZoneInfo
 
 # ../schedule_cache_store.py — the shared local SQLite store for both 보관함
 # and 변경 알림. This tool only reads either (list_record type="보관함"/
@@ -36,58 +35,36 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
 import notes_ext  # noqa: E402
+from notion_client import (  # noqa: E402  (shared with schedule-watch)
+    NOTION_VERSION, ConfigError, extract_page_id_from_url, get_notion_token, notion_request, paginate,
+)
+from records import (  # noqa: E402  (Notion reads home/home.py also uses, without loading this server)
+    KST, SCHEDULE_PROP_CACHE_KEY, SCHEDULE_PROP_CATEGORY, SCHEDULE_PROP_DATE, SCHEDULE_PROP_MEMO, SCHEDULE_PROP_SOURCE,
+    SCHEDULE_PROP_TITLE, bracket_safe, extract_title, get_records_db_id, list_fail, list_notes, list_schedule,
+    plain_rich_text, rich_text_to_md,
+)
 
 _nt_spec = importlib.util.spec_from_file_location(
     "notion_templates", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "notion-templates", "notion_templates.py"))
 notion_templates = importlib.util.module_from_spec(_nt_spec)
 _nt_spec.loader.exec_module(notion_templates)
 
-NOTION_API_BASE = "https://api.notion.com/v1"
-NOTION_VERSION = "2022-06-28"
 # Only the page reader's multi-source DB fallback uses this; everything else stays on NOTION_VERSION
 # (2025-09-03 moved /databases/{id}/query to /data_sources/{id}/query, which the schedule code relies on).
 NOTION_VERSION_DATA_SOURCES = "2025-09-03"
 MAX_TEXT_LENGTH = 3000
 RICH_TEXT_CHUNK_SIZE = 2000
-MAX_NOTE_LIST = 20
 
-SCHEDULE_PROP_TITLE = "제목"
-SCHEDULE_PROP_DATE = "날짜"
-SCHEDULE_PROP_CATEGORY = "구분"
-SCHEDULE_PROP_MEMO = "메모"
-SCHEDULE_PROP_SOURCE = "출처링크"
-SCHEDULE_PROP_CACHE_KEY = "보관함 키"
 DATE_CHANGE_REQUIRED_SOURCE = "사용자 직접 입력(공식 확인 안 됨)"
 
-KST = ZoneInfo("Asia/Seoul")
-WEEKDAY_KO = ["월", "화", "수", "목", "금", "토", "일"]
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-PAGE_ID_TRAIL_RE = re.compile(r"([0-9a-fA-F]{32})$")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("notion_records")
 
 
-class ConfigError(Exception):
-    pass
-
-
 # --- environment -----------------------------------------------------------
-
-
-def get_notion_token() -> str:
-    token = os.environ.get("NOTION_TOKEN")
-    if not token:
-        raise ConfigError("NOTION_TOKEN environment variable is not set")
-    return token
-
-
-def get_records_db_id() -> str:
-    db_id = os.environ.get("RECORDS_DB_ID")
-    if not db_id:
-        raise ConfigError("RECORDS_DB_ID environment variable is not set")
-    return db_id
 
 
 def get_notes_root_page_id() -> str:
@@ -100,80 +77,12 @@ def get_notes_root_page_id() -> str:
 # --- low-level Notion client -------------------------------------------------
 
 
-def notion_request(token: str, method: str, path: str, payload: dict | None = None, version: str = NOTION_VERSION) -> dict:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(
-        f"{NOTION_API_BASE}{path}",
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Notion-Version": version,
-            "Content-Type": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        logger.warning("notion API request failed with status %s", e.code)
-        if e.code in (401, 403, 404):
-            raise PermissionError("no access to the configured Notion resource") from e
-        raise RuntimeError(f"Notion API 오류 (status={e.code})") from e
-    except urllib.error.URLError as e:
-        raise RuntimeError("Notion API에 연결할 수 없습니다") from e
-
-
-def paginate(token: str, method: str, path: str, payload: dict | None = None) -> list[dict]:
-    results: list[dict] = []
-    cursor = None
-    while True:
-        if method == "GET":
-            sep = "&" if "?" in path else "?"
-            full_path = f"{path}{sep}page_size=100"
-            if cursor:
-                full_path += f"&start_cursor={urllib.parse.quote(cursor)}"
-            page = notion_request(token, "GET", full_path)
-        else:
-            body = dict(payload or {})
-            body["page_size"] = 100
-            if cursor:
-                body["start_cursor"] = cursor
-            page = notion_request(token, method, path, body)
-        results.extend(page.get("results", []))
-        if not page.get("has_more"):
-            break
-        cursor = page.get("next_cursor")
-    return results
-
-
 def normalize_id(value: str | None) -> str:
     return (value or "").replace("-", "").lower()
 
 
 def fallback_page_url(page_id: str) -> str:
     return f"https://www.notion.so/{page_id.replace('-', '')}"
-
-
-def extract_page_id_from_url(url: str | None) -> str | None:
-    if not isinstance(url, str):
-        return None
-    path = url.split("?", 1)[0].rstrip("/")
-    segment = path.rsplit("/", 1)[-1]
-    m = PAGE_ID_TRAIL_RE.search(segment)
-    if not m:
-        return None
-    hexid = m.group(1).lower()
-    return f"{hexid[0:8]}-{hexid[8:12]}-{hexid[12:16]}-{hexid[16:20]}-{hexid[20:32]}"
-
-
-def bracket_safe(text):
-    """[ ] -> 「 」 in titles this tool returns, so a model putting them in
-    a markdown link label ("[[토익] 정리](url)") doesn't break the link.
-    Only applied to output; see same_title for matching input back."""
-    if not isinstance(text, str):
-        return text
-    return text.replace("[", "「").replace("]", "」")
 
 
 def same_title(a, b) -> bool:
@@ -185,22 +94,11 @@ def same_title(a, b) -> bool:
     return bracket_safe(a) == bracket_safe(b)
 
 
-def extract_title(page: dict) -> str:
-    for prop in page.get("properties", {}).values():
-        if prop.get("type") == "title":
-            return "".join(t.get("plain_text", "") for t in prop.get("title", []))
-    return ""
-
-
 # --- response helpers --------------------------------------------------------
 
 
 def save_fail(reason: str) -> dict:
     return {"success": False, "message": f"저장 실패: {reason}"}
-
-
-def list_fail(reason: str) -> dict:
-    return {"success": False, "message": f"조회 실패: {reason}"}
 
 
 # --- text / markdown helpers --------------------------------------------------
@@ -241,17 +139,6 @@ def rich_text_with_links(text: str, annotations: dict | None = None) -> list[dic
                 run["annotations"] = dict(annotations)
             result.append(run)
     return result
-
-
-def rich_text_to_md(rich: list[dict]) -> str:
-    """Plain text with linked runs written back as [이름](URL), so a memo
-    read, appended to and saved again keeps its links."""
-    out = []
-    for t in rich or []:
-        text = t.get("plain_text", "")
-        href = t.get("href") or ((t.get("text") or {}).get("link") or {}).get("url")
-        out.append(f"[{text}]({href})" if href and href != text and re.match(r"https?://", href) else text)
-    return "".join(out)
 
 
 def source_url(source: str) -> str:
@@ -634,66 +521,6 @@ def delete_schedule(token: str, db_id: str, record_id) -> dict:
     return result
 
 
-def compute_weekday_and_dday(start: str | None, today) -> tuple[str | None, str | None]:
-    if not start:
-        return None, None
-    try:
-        event_date = datetime.fromisoformat(start[:10]).date()
-    except ValueError:
-        return None, None
-    weekday = WEEKDAY_KO[event_date.weekday()]
-    diff = (event_date - today).days
-    if diff > 0:
-        d_day = f"D-{diff}"
-    elif diff == 0:
-        d_day = "D-DAY"
-    else:
-        d_day = f"D+{abs(diff)}"
-    return weekday, d_day
-
-
-def list_schedule(token: str, db_id: str) -> dict:
-    try:
-        raw_rows = paginate(
-            token,
-            "POST",
-            f"/databases/{db_id}/query",
-            {"sorts": [{"property": SCHEDULE_PROP_DATE, "direction": "ascending"}]},
-        )
-    except PermissionError:
-        return list_fail("접근 권한이 없습니다")
-    except RuntimeError as e:
-        return list_fail(str(e))
-
-    today = datetime.now(KST).date()
-    rows = []
-    for page in raw_rows:
-        props = page.get("properties", {})
-        date_prop = props.get(SCHEDULE_PROP_DATE, {}).get("date") or {}
-        start = date_prop.get("start")
-        end = date_prop.get("end")
-        weekday, d_day = compute_weekday_and_dday(start, today)
-        rows.append(
-            {
-                "record_id": page.get("id"),
-                "date": {"start": start, **({"end": end} if end else {})},
-                "weekday": weekday,
-                "d_day": d_day,
-                "title": bracket_safe(extract_title(page)),
-                "category": (props.get(SCHEDULE_PROP_CATEGORY, {}).get("select") or {}).get("name"),
-                "memo": rich_text_to_md(props.get(SCHEDULE_PROP_MEMO, {}).get("rich_text", [])),
-                "source": props.get(SCHEDULE_PROP_SOURCE, {}).get("url"),
-                "cache_key": plain_rich_text(props, SCHEDULE_PROP_CACHE_KEY),
-                "page_url": page.get("url"),
-            }
-        )
-
-    result = {"success": True, "기준일": today.isoformat(), "총건수": len(rows), "rows": rows}
-    if not rows:
-        result["message"] = "저장된 기록 없음"
-    return result
-
-
 def list_categories(token: str, db_id: str) -> dict:
     """The 구분 select's current options — what save_record type="일정"
     accepts without allow_new_category=true."""
@@ -723,10 +550,6 @@ def list_categories(token: str, db_id: str) -> dict:
 # save path for either store exposed to the model — "mark read" below is
 # the only write this tool ever makes to them, and only to 변경 알림's own
 # `read` flag.
-
-
-def plain_rich_text(props: dict, prop_name: str) -> str:
-    return "".join(t.get("plain_text", "") for t in props.get(prop_name, {}).get("rich_text", []))
 
 
 def list_cache(exam_name) -> dict:
@@ -1033,55 +856,6 @@ def read_note_blocks(token: str, root_page_id: str, page_path, page_url) -> dict
     except RuntimeError as e:
         return list_fail(str(e))
     return {"success": True, "page_id": page_id, "총건수": len(blocks), "blocks": blocks}
-
-
-def list_notes(token: str) -> dict:
-    try:
-        me = notion_request(token, "GET", "/users/me")
-    except PermissionError:
-        return list_fail("접근 권한이 없습니다")
-    except RuntimeError as e:
-        return list_fail(str(e))
-    bot_id = me.get("id")
-
-    try:
-        pages = paginate(token, "POST", "/search", {"filter": {"property": "object", "value": "page"}})
-    except PermissionError:
-        return list_fail("접근 권한이 없습니다")
-    except RuntimeError as e:
-        return list_fail(str(e))
-
-    created_by_bot = [
-        p
-        for p in pages
-        if p.get("created_by", {}).get("id") == bot_id and p.get("parent", {}).get("type") != "database_id"
-    ]
-    created_by_bot.sort(key=lambda p: p.get("created_time", ""), reverse=True)
-    top = created_by_bot[:MAX_NOTE_LIST]
-
-    rows = []
-    for page in top:
-        parent = page.get("parent", {})
-        parent_title = None
-        try:
-            if parent.get("type") == "page_id":
-                parent_title = extract_title(notion_request(token, "GET", f"/pages/{parent['page_id']}"))
-        except (PermissionError, RuntimeError):
-            parent_title = None
-
-        rows.append(
-            {
-                "title": bracket_safe(extract_title(page)),
-                "parent_page": bracket_safe(parent_title),
-                "created_time": page.get("created_time"),
-                "page_url": page.get("url"),
-            }
-        )
-
-    result = {"success": True, "총건수": len(rows), "rows": rows}
-    if not rows:
-        result["message"] = "저장된 기록 없음"
-    return result
 
 
 def list_pages(token: str, root_page_id: str, page_path) -> dict:

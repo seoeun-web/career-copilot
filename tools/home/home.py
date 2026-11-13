@@ -19,7 +19,6 @@ A section that fails is left empty and named in "errors".
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -259,11 +258,11 @@ def upcoming_schedule(rows: list[dict], today: date, days: int = SCHEDULE_DAYS) 
 
 
 def _notion_server():
-    """notion-records/server.py, for its Notion helpers (env: NOTION_* from its .env)."""
-    spec = importlib.util.spec_from_file_location("notion_records_server", os.path.join(TOOLS_DIR, "notion-records", "server.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """notion-records/records.py, its Notion reads (env: NOTION_* from its .env). Not server.py: that loads this file."""
+    sys.path.insert(0, os.path.join(TOOLS_DIR, "notion-records"))
+    import records  # noqa: E402
+
+    return records
 
 
 def _block_text(block: dict) -> str:
