@@ -1,0 +1,20 @@
+[Unit]
+Description=Cloudflare quick tunnel to the Dify gateway, synced to Vercel DIFY_API_BASE
+After=network-online.target dify-gateway.service
+Wants=network-online.target
+Requires=dify-gateway.service
+# A failing sync restarts the tunnel (new URL, new deploy); cap that at 5 tries an hour.
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+# Boot-time user manager has a bare PATH; npx comes from mise shims, cloudflared from ~/.local/bin.
+Environment=PATH=/home/student123/.local/share/mise/shims:/home/student123/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=/home/student123/.local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 --url http://127.0.0.1:8790
+ExecStartPost=/home/student123/career-copilot/tools/dify-gateway/vercel-sync.sh
+TimeoutStartSec=420
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

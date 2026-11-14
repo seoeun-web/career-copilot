@@ -1,0 +1,12 @@
+[Unit]
+Description=Dify chat-only gateway for the Cloudflare tunnel (127.0.0.1:8790)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/student123/career-copilot/tools/dify-gateway/gateway.py --port 8790
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
