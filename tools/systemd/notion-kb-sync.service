@@ -1,0 +1,9 @@
+[Unit]
+Description=Dify 지식베이스 Notion 문서 재동기화 (tools/notion-kb-sync)
+
+[Service]
+Type=oneshot
+# Persistent catch-up runs right at boot: wait (max 2 min) for DNS and the Dify api container.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 60); do getent hosts api.notion.com >/dev/null && docker exec docker-api-1 true 2>/dev/null && exit 0; sleep 2; done; exit 0'
+# One JSON line per run → data/notion_sync.jsonl (0600), read by fetch-page/weekly_report.py.
+ExecStart=/bin/sh -c 'umask 077; docker exec -i docker-api-1 sh -c "cd /app/api && flask shell" < /home/student123/dify/tools/notion-kb-sync/queue_sync.py | sed -n "s/.*NOTION_SYNC_JSON //p" >> /home/student123/dify/tools/data/notion_sync.jsonl'

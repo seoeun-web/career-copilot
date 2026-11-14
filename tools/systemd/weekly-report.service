@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekly 점검 report (tools/data/reports/weekly-YYYY-MM-DD.json/.md)
+After=dify-notion-tools.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/student123/dify/tools/fetch-page
+# Persistent catch-up runs right at boot: wait (max 2 min) for DNS and the local fetch-page server.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 60); do getent hosts www.q-net.or.kr >/dev/null && curl -s -o /dev/null http://127.0.0.1:8787/ && exit 0; sleep 2; done; exit 0'
+ExecStart=/home/student123/dify/tools/fetch-page/.venv/bin/python3 /home/student123/dify/tools/fetch-page/weekly_report.py
+StandardOutput=append:%h/.local/state/dify-notion-tools/weekly-report.log
+StandardError=append:%h/.local/state/dify-notion-tools/weekly-report.log
+TimeoutStartSec=1800

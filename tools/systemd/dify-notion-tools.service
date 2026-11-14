@@ -1,0 +1,13 @@
+[Unit]
+Description=Dify tool servers (save_record + fetch_page + naver_search)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/student123/dify/tools/start-tool-servers.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

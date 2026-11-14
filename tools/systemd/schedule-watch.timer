@@ -1,0 +1,9 @@
+[Unit]
+Description=Run schedule-watch daily at 07:40 (KST — system local time)
+
+[Timer]
+OnCalendar=*-*-* 07:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

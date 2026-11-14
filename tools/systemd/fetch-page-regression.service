@@ -1,0 +1,11 @@
+[Unit]
+Description=fetch-page regression run over tests/sites.yaml (after schedule-watch)
+After=dify-notion-tools.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/student123/dify/tools/fetch-page
+ExecStart=/home/student123/dify/tools/fetch-page/.venv/bin/python3 /home/student123/dify/tools/fetch-page/tests/run_sites.py --record
+StandardOutput=append:%h/.local/state/dify-notion-tools/regression.log
+StandardError=append:%h/.local/state/dify-notion-tools/regression.log
+TimeoutStartSec=1800

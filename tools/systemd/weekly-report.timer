@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly 점검 report, Mondays 08:10 (KST — system local time)
+
+[Timer]
+OnCalendar=Mon *-*-* 08:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

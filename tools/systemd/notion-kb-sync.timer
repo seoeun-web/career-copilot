@@ -1,0 +1,9 @@
+[Unit]
+Description=Dify 지식베이스 Notion 재동기화, 매일 07:30 (KST — system local time)
+
+[Timer]
+OnCalendar=*-*-* 07:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
