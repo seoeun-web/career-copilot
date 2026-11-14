@@ -4,8 +4,8 @@ After=dify-notion-tools.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=/home/student123/dify/tools/notion-records/.env
-ExecStart=/usr/bin/python3 /home/student123/dify/tools/home/home.py interests
+EnvironmentFile=/home/student123/career-copilot/tools/notion-records/.env
+ExecStart=/usr/bin/python3 /home/student123/career-copilot/tools/home/home.py interests
 StandardOutput=append:%h/.local/state/dify-notion-tools/home.log
 StandardError=append:%h/.local/state/dify-notion-tools/home.log
 TimeoutStartSec=300

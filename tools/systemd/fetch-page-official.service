@@ -4,8 +4,8 @@ After=dify-notion-tools.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/home/student123/dify/tools/fetch-page
-ExecStart=/usr/bin/python3 /home/student123/dify/tools/fetch-page/approve_domain.py --auto
+WorkingDirectory=/home/student123/career-copilot/tools/fetch-page
+ExecStart=/usr/bin/python3 /home/student123/career-copilot/tools/fetch-page/approve_domain.py --auto
 StandardOutput=append:%h/.local/state/dify-notion-tools/official-domains.log
 StandardError=append:%h/.local/state/dify-notion-tools/official-domains.log
 TimeoutStartSec=600

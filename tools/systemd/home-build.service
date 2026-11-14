@@ -4,10 +4,10 @@ After=dify-notion-tools.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=/home/student123/dify/tools/notion-records/.env
+EnvironmentFile=/home/student123/career-copilot/tools/notion-records/.env
 # Persistent catch-up runs right at boot: wait (max 2 min) for DNS and the local naver-search server.
 ExecStartPre=/bin/sh -c 'for i in $$(seq 60); do getent hosts api.notion.com >/dev/null && curl -s -o /dev/null http://127.0.0.1:8789/ && exit 0; sleep 2; done; exit 0'
-ExecStart=/usr/bin/python3 /home/student123/dify/tools/home/home.py build
+ExecStart=/usr/bin/python3 /home/student123/career-copilot/tools/home/home.py build
 StandardOutput=append:%h/.local/state/dify-notion-tools/home.log
 StandardError=append:%h/.local/state/dify-notion-tools/home.log
 TimeoutStartSec=600

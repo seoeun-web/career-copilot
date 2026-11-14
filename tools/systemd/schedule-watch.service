@@ -9,7 +9,7 @@ OnFailure=fetch-page-regression.service fetch-page-official.service home-interes
 
 [Service]
 Type=oneshot
-EnvironmentFile=/home/student123/dify/tools/notion-records/.env
+EnvironmentFile=/home/student123/career-copilot/tools/notion-records/.env
 # Persistent catch-up runs right at boot: wait (max 2 min) for DNS and the local fetch-page server.
 ExecStartPre=/bin/sh -c 'for i in $$(seq 60); do getent hosts www.q-net.or.kr >/dev/null && curl -s -o /dev/null http://127.0.0.1:8787/ && exit 0; sleep 2; done; exit 0'
-ExecStart=/usr/bin/python3 /home/student123/dify/tools/schedule-watch/watch.py
+ExecStart=/usr/bin/python3 /home/student123/career-copilot/tools/schedule-watch/watch.py

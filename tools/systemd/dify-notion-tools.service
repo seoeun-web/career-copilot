@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/home/student123/dify/tools/start-tool-servers.sh
+ExecStart=/home/student123/career-copilot/tools/start-tool-servers.sh
 Restart=on-failure
 RestartSec=5
 
