@@ -23,12 +23,14 @@ info:
     as a 실패 사례, and a likely site's successes make it a 공식 후보
     (notion-records list_record, read-only). The allowlist is changed only
     by a daily job and a shell command, never through any tool.
-  version: 3.2.0
+  version: 3.3.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
 paths:
-  /fetch:
+  # Same handler as /fetch, but the JSON body is labeled text/plain: Dify shows an
+  # application/json reply to the agent twice (JSON + text message).
+  /fetch/text:
     post:
       operationId: fetch_page
       summary: Explore an exam site from a start URL and return its schedule (exam date, registration, results)
@@ -80,7 +82,7 @@ paths:
             A handled pre-request failure ("요청 실패: <reason>"), or the
             result of exploring the site.
           content:
-            application/json:
+            text/plain:
               schema:
                 type: object
                 properties:
@@ -156,8 +158,8 @@ paths:
                     type: boolean
                     description: >-
                       True when this is the answer from a call within the
-                      last 10 minutes for the same page (url, final_url or a
-                      visited url) and exam_name.
+                      last 10 minutes for the same url (the start url or the
+                      previous answer's final_url) and exam_name.
                   exam_matched:
                     type: boolean
                     description: >-
@@ -198,6 +200,8 @@ paths:
                         year_from_context: { type: boolean, description: 'A year-less table cell ("4.4(토)") given the year the table states in its caption or title.' }
                         popup: { type: boolean, description: From a popup/notice layer — usually a one-round summary. }
                         from_widget: { type: boolean, description: "Not on the schedule page; added from the main page's widget." }
+                        round: { type: string, description: 'Round-title tables only (see rounds): the round, e.g. "145-2"; row is then "<round>회 <track>", label "<필기|실기> <접수|시험|발표>".' }
+                        title_unreadable: { type: boolean, description: "Round-title tables: the title cell beside this date isn't a round title (the page put something else there) — its round is unknown." }
                         pairing_uncertain:
                           type: boolean
                           description: >-
@@ -206,6 +210,35 @@ paths:
                             with no 회차): don't pair it with a 시험일 yourself —
                             say the round is unclear or check the page.
                   total_events: { type: integer, description: Events on the chosen page before the 15 cap. }
+                  truncated: { type: boolean, description: True when total_events > the events returned (15 cap). }
+                  rounds:
+                    type: array
+                    maxItems: 10
+                    description: >-
+                      Only for a table listing each round's stages as titles
+                      ("145-2회(2급)필기 접수 | 2026년 12/21~12/22"): the events
+                      regrouped per round, rounds with a date today or later,
+                      in page order. Prefer this over pairing events yourself.
+                      e.g. {"round": "145-2", "track": "일반전형", "필기": {"접수":
+                      "2026-12-21~2026-12-22", "시험": "2027-01-09", "발표":
+                      "2027-01-17"}, "실기": {…}}. A stage the page doesn't list
+                      (무시험검정 has no 필기 시험) is simply absent.
+                    items:
+                      type: object
+                      properties:
+                        round: { type: string, description: 'The page''s 회차, e.g. "145-2".' }
+                        track: { type: string, description: 전형 (일반전형, 특별전형 …) when the table states it. }
+                        필기: { type: object, description: 'Stage → "YYYY-MM-DD" or "YYYY-MM-DD~YYYY-MM-DD" (접수, 시험, 발표).' }
+                        실기: { type: object, description: Same as 필기. }
+                        misaligned:
+                          type: boolean
+                          description: >-
+                            True when this round's dates are not in 접수 < 시험 < 발표
+                            order, a title names the other type, or one stage
+                            has two dates — don't state this round's dates as
+                            fact; tell the user to check the page.
+                  rounds_truncated: { type: boolean, description: True when more than 10 rounds had upcoming dates. }
+                  total_rounds: { type: integer, description: Only with rounds_truncated — rounds before the 10 cap. }
                   links:
                     type: array
                     maxItems: 8

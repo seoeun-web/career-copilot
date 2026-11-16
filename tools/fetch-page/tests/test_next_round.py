@@ -28,11 +28,13 @@ assert S.dedup_response_events([bare, r26, r25]) == [r26, r25]
 other = dict(r26, row="IBT 제12회")
 assert S.dedup_response_events([bare, r26, other]) == [r26, other]
 
-# Cache: start url, final_url and visited urls all hit; exam_name is part of the key.
+# Cache: start url and final_url hit; a url only visited on the way does not
+# (it is another page); exam_name is part of the key.
 S._store_response("https://x.or.kr/", "T", None,
                   {"success": True, "final_url": "https://x.or.kr/a", "visited": [{"url": "https://x.or.kr/b"}]})
-for u in ("https://x.or.kr/", "https://x.or.kr/a", "https://x.or.kr/b"):
+for u in ("https://x.or.kr/", "https://x.or.kr/a"):
     assert S._cached_response(u, "T", None)["cached"] is True, u
+assert S._cached_response("https://x.or.kr/b", "T", None) is None
 assert S._cached_response("https://x.or.kr/a", "U", None) is None
 
 # 미공고 isn't a 실패 사례.

@@ -13,11 +13,19 @@
    their first-column cells reading like schedule labels, and read with
    label = the leading column(s), row = the column's title cell(s) — several
    title rows under a spanning corner ("제105회" over "PBT") are joined.
+5. Paired tables: each group header ("필기" / "실기") spans its own
+   "제목 | 일시" columns, and every title names its own round and stage
+   ("145-2회(2급)필기 접수"). The groups are independent lists — one row can
+   hold 145-2 필기 접수 next to 145-1 실기 발표 (kca-coffee.org) — so a date
+   takes round/stage from the title cell beside it, never from the row, and
+   its type from the group header. group_rounds() regroups them by round.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import replace
+from datetime import date
 from typing import Callable
 
 # First-column words that mark a transposed table's label column.
@@ -107,6 +115,126 @@ def expand_grid(rows: list[list[dict]]) -> list[list[dict]]:
                 col += 1
         grid.append(out)
     return grid
+
+
+TITLE_HEAD_RE = re.compile(r"제목|내용|항목")
+DATE_HEAD_RE = re.compile(r"일시|일자|날짜|기간")
+TRACK_HEAD_RE = re.compile(r"전형")
+ROUND_STAGE_RE = re.compile(r"(\d{1,4}(?:-\d{1,2})?)\s*회.*?(접수|시험|합격자\s*발표|발표)")
+KIND_RE = re.compile(r"필기|실기")
+YY_YEAR_RE = re.compile(r"(?<!\d)(\d{2})\s*년(?!도)")
+STAGES = ("접수", "시험", "발표")
+
+
+def _paired_columns(grid: list[list[dict]], header_rows: int):
+    """([(kind, title_col, date_col)], track_col, track_kind) for a paired
+    table (docstring 5), else None. Most filled title cells must read as
+    "<회차>회 … <stage>"."""
+    if header_rows < 2:
+        return None
+    top, sub = grid[0], grid[header_rows - 1]
+    pairs = []
+    for ci in range(min(len(top), len(sub)) - 1):
+        kind = _clean(top[ci]["text"])
+        if (kind and _clean(top[ci + 1]["text"]) == kind and TITLE_HEAD_RE.search(_clean(sub[ci]["text"]))
+                and DATE_HEAD_RE.search(_clean(sub[ci + 1]["text"]))):
+            pairs.append((kind, ci, ci + 1))
+    titles = [t for r in grid[header_rows:] for _, tci, _ in pairs if tci < len(r) and (t := _clean(r[tci]["text"]))]
+    if not pairs or 2 * sum(1 for t in titles if ROUND_STAGE_RE.search(t)) < len(titles):
+        return None
+    title_cols = {tci for _, tci, _ in pairs}
+    track = next((ci for ci, c in enumerate(sub) if ci not in title_cols and TRACK_HEAD_RE.search(_clean(c["text"]))), None)
+    return pairs, track, (_clean(top[track]["text"]) if track is not None else None)
+
+
+def _days_apart(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+
+def _read_dates(text: str, prev: str | None, fallback_year: int | None, spans_fn) -> list:
+    """A cell's date spans. A written year is kept; a year-less date ("1/9(토)")
+    takes the year that puts it nearest the date read just before it in the
+    table — the lists run in date order across New Year ("2026년 12/21" … "1/4")."""
+    spans = [sp for sp in spans_fn(text, md_dot=True) if sp.year_known]
+    if spans:
+        return spans
+    if m := YY_YEAR_RE.search(text):  # "25년 12/15": written year, two digits
+        return [replace(sp, year_from_context=False, year_from_2digit=True)
+                for sp in spans_fn(text, md_dot=True, context_year=2000 + int(m.group(1)))]
+    if prev is None:  # nothing dated yet: only the caption/heading year, if any
+        return spans_fn(text, md_dot=True, context_year=fallback_year) if fallback_year else []
+    y = int(prev[:4])
+    options = [s for yy in (y - 1, y, y + 1) if (s := spans_fn(text, md_dot=True, context_year=yy))]
+    return min(options, key=lambda s: _days_apart(s[0].start, prev)) if options else []
+
+
+def _paired_events(grid, header_rows, layout, group, year, spans_fn, is_boilerplate) -> list[dict]:
+    pairs, track_col, track_kind = layout
+    body = grid[header_rows:]
+    # 전형 sits under one group header (필기): it describes that group's titles only.
+    tracks: dict[str, str] = {}
+    for r in body:
+        for kind, tci, _ in pairs:
+            if kind == track_kind and track_col < len(r) and tci < len(r):
+                m = ROUND_STAGE_RE.search(_clean(r[tci]["text"]))
+                if m and (t := _clean(r[track_col]["text"])):
+                    tracks.setdefault(m.group(1), t)
+    events, prev = [], None
+    for r in body:
+        for kind, tci, dci in pairs:
+            if dci >= len(r) or r[dci].get("spanned"):
+                continue
+            line = _clean(r[dci]["text"])
+            if not line or is_boilerplate(line):
+                continue
+            title = _clean(r[tci]["text"]) if tci < len(r) else ""
+            m = ROUND_STAGE_RE.search(title)
+            for sp in _read_dates(line, prev, year, spans_fn):
+                prev = sp.start
+                ev = {"group": group, "start": sp.start, "end": sp.end, "text": f"{title} {line}".strip()[:120],
+                      "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
+                      "year_from_context": sp.year_from_context}
+                if m:
+                    rnd, stage = m.group(1), "발표" if "발표" in m.group(2) else m.group(2)
+                    track = tracks.get(rnd, "")
+                    ev.update(row=f"{rnd}회 {track}".strip(), label=f"{kind} {stage}", round=rnd, kind=kind,
+                              stage=stage, **({"track": track} if track else {}))
+                    if (tk := KIND_RE.search(title)) and tk.group(0) != kind:
+                        ev["kind_mismatch"] = True
+                else:
+                    # Title cell missing or not a "<회차> … <stage>" (the site
+                    # put a date there): the type is known, the round is not.
+                    ev.update(row="", label=kind, title_unreadable=True)
+                events.append(ev)
+    return events
+
+
+def group_rounds(events: list[dict], today: date | None = None) -> list[dict]:
+    """Paired-table events regrouped per round, in document order:
+    {"round": "145-2", "track": "일반전형", "필기": {"접수": "2026-12-21~2026-12-22",
+    "시험": "2027-01-09", "발표": …}, "실기": {…}}. misaligned=True when a type's
+    stages are out of 접수 < 시험 < 발표 order, a title names the other type, or
+    one stage got two different dates. With `today`, only rounds with a date
+    on or after it."""
+    rounds: dict[str, dict] = {}
+    last: dict[str, str] = {}
+    for ev in events:
+        rnd = ev.get("round")
+        if not rnd:
+            continue
+        r = rounds.setdefault(rnd, {"round": rnd})
+        if ev.get("track"):
+            r.setdefault("track", ev["track"])
+        when = ev["start"] if ev["start"] == ev["end"] else f"{ev['start']}~{ev['end']}"
+        if r.setdefault(ev["kind"], {}).setdefault(ev["stage"], when) != when or ev.get("kind_mismatch"):
+            r["misaligned"] = True
+        last[rnd] = max(last.get(rnd, ""), ev["end"] or ev["start"])
+    for r in rounds.values():
+        for stages in [v for v in r.values() if isinstance(v, dict)]:
+            starts = [stages[s].split("~")[0] for s in STAGES if s in stages]
+            if any(a >= b for a, b in zip(starts, starts[1:])):
+                r["misaligned"] = True
+    return [r for rnd, r in rounds.items() if today is None or last[rnd] >= today.isoformat()]
 
 
 def _row_is_all_text(row: list[dict]) -> bool:
@@ -214,6 +342,10 @@ def extract_table_events(
             header_rows += 1
         if header_rows == 0 and _row_is_all_text(grid[0]):
             header_rows = 1
+        if layout := _paired_columns(grid, header_rows):
+            evs = _paired_events(grid, header_rows, layout, group, year, spans_fn, is_boilerplate)
+            events.extend(dict(ev, popup=True) if popup else ev for ev in evs)
+            continue
         headers: dict[int, str] = {}
         for hr in grid[:header_rows]:
             for ci, c in enumerate(hr):

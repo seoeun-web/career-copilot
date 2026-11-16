@@ -35,10 +35,11 @@ TWO = r"(?<![\d.])(?P<yy>\d{2})\.\s*(?P<m2>\d{1,2})\.\s*(?P<d2>\d{1,2})(?![\d])\
 MD = r"(?<!\d)(?P<m3>\d{1,2})\s*월\s*(?P<d3>\d{1,2})\s*일"
 
 START_RE = re.compile(f"{FULL}|{TWO}|{MD}")
-# Table cells only (md_dot=True): "4.4(토)", "3.3~9", "2.13.(토)" — month.day
-# with no year; the year comes from the table's caption/heading
-# (context_year) when it states one, else the date stays year-unknown.
-MDOT = r"(?<![\dA-Za-z.])(?P<m5>\d{1,2})\.\s*(?P<d5>\d{1,2})(?![\d])\.?"
+# Table cells only (md_dot=True): "4.4(토)", "3.3~9", "2.13.(토)", "1/9(토)" —
+# month.day or month/day with no year; the year comes from the table's
+# caption/heading (context_year) when it states one, else the date stays
+# year-unknown. Not inside "1/2/3" or "2026/12/21" (FULL takes that one).
+MDOT = r"(?<![\dA-Za-z./])(?P<m5>\d{1,2})(?:\.\s*|/)(?P<d5>\d{1,2})(?![\d/])\.?"
 START_CELL_RE = re.compile(f"{FULL}|{TWO}|{MD}|{MDOT}")
 
 

@@ -58,6 +58,7 @@ MAX_REDIRECTS = 5
 JS_ONLY_TEXT_THRESHOLD = 200  # heuristic: fewer non-whitespace chars than this looks like a JS shell
 MAX_SOFT_REDIRECTS = 3  # meta-refresh / script-redirect / frame hops, separate from HTTP 3xx hops
 MAX_EVENTS = 15  # events capped in the response; total_events reports the true count
+MAX_ROUNDS = 10  # rounds (paired 회차 tables) with a date today or later, capped in the response
 MAX_LINKS = 8  # links capped in the response
 MAX_PDF_CANDIDATES = 5  # how many 일정/시행계획/시험안내-ish links are tried as a PDF, step 4
 CONTEXT_RADIUS = 30  # chars kept on each side of a date when label couldn't be found
@@ -2208,10 +2209,12 @@ def dedup_response_events(events: list[dict]) -> list[dict]:
     return out
 
 
-# Same page asked again within RESPONSE_CACHE_S: the start url, or the
-# previous answer's final_url / a visited url, with the same exam_name and
-# source_type. shortcut: in-process dict, per worker — move to the DB if
-# several server processes must share it.
+# Same page asked again within RESPONSE_CACHE_S: the start url or the
+# previous answer's final_url, with the same exam_name and source_type.
+# Never the other visited urls: a page only passed through while exploring
+# is a different page (MENU_ID=1220 is 바리스타 1급, visited from 2급's 610)
+# and asking for it must fetch it. shortcut: in-process dict, per worker —
+# move to the DB if several server processes must share it.
 RESPONSE_CACHE_S = 600
 _response_cache: dict[tuple, tuple[float, dict]] = {}
 _response_cache_lock = threading.Lock()
@@ -2236,7 +2239,7 @@ def _store_response(url, exam_name, source_type, result: dict) -> None:
     if not result.get("success") or not isinstance(url, str):
         return
     now = time.monotonic()
-    urls = {url, result.get("final_url")} | {v["url"] for v in result.get("visited", [])}
+    urls = {url, result.get("final_url")}
     with _response_cache_lock:
         for k in [k for k, (t, _) in _response_cache.items() if now - t > RESPONSE_CACHE_S]:
             del _response_cache[k]
@@ -2490,6 +2493,13 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         events=capped_events, total_events=total_events,
         verified_official=ex.verified_value(final_host),
     )
+    if total_events > len(capped_events):
+        result["truncated"] = True
+    if rounds := _tables.group_rounds(shown, today):
+        result["rounds"] = rounds[:MAX_ROUNDS]
+        if len(rounds) > MAX_ROUNDS:
+            result["rounds_truncated"] = True
+            result["total_rounds"] = len(rounds)
     add_official(result)
     result["method"] = best["method"]
     result["source_kind"] = "widget" if best.get("widget") else "page"
@@ -2533,13 +2543,18 @@ class FetchHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        # /fetch/text: the same JSON labeled text/plain, for Dify. Dify's API tool
+        # turns an application/json reply into a JSON message *and* a text message,
+        # and its agent strategy plugin (langgenius/agent function_calling) shows
+        # both — the model saw "{...}tool response: {...}.". Text is shown once.
+        as_text = self.path == "/fetch/text"
+        self.send_header("Content-Type", f"{'text/plain' if as_text else 'application/json'}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def do_POST(self) -> None:
-        if self.path != "/fetch":
+        if self.path not in ("/fetch", "/fetch/text"):
             self._send_json(404, {"success": False, "message": "지원하지 않는 경로입니다"})
             return
 

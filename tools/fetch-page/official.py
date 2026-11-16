@@ -54,6 +54,8 @@ def is_denied(host: str, title: str = "", denylist: list[re.Pattern] | None = No
 
 
 LIKELY_THRESHOLD = int(load_config()["likely_threshold"])
+# base domain -> exam words its owner issues (config/official.yaml issuers).
+ISSUERS: dict = load_config().get("issuers") or {}
 
 # Korean second-level public-suffix labels where the registrable domain is
 # the label in front of them (e.g. "q-net.or.kr", not "or.kr"). Not a full
@@ -171,6 +173,8 @@ def official_score(
 
     if any(_norm(a) in hnorm for a in latin):
         add(3, "도메인에 시험명 영문 표기")
+    elif alts & {_ws(w) for w in ISSUERS.get(derive_base_domain(host)) or []}:
+        add(3, "시험 주관기관 도메인 (config issuers)")
     elif token_sets:
         add(-2, "도메인이 시험명과 무관")
     if alts and any(_norm(a) in _norm(title) for a in alts):
@@ -372,5 +376,11 @@ if __name__ == "__main__":  # self-check
     s, _ = official_score("www.example.or.kr", [{"toeic", "토익"}], "TOEIC", "해커스 교재 순위", topcit, search_rank=1)
     assert s < LIKELY_THRESHOLD, s
     s, _ = official_score("toeic-exam-2026.com", [{"toeic", "토익"}], "TOEIC 시험 일정", "", topcit)
+    assert s < LIKELY_THRESHOLD, s
+    # Issuer domain without the exam name in it (config issuers).
+    kca_title = "자격시험 > 자격시험일정 > 바리스타 2급 | (사)한국커피협회"
+    s, why = official_score("www.kca-coffee.org", exam_token_sets("바리스타 2급"), kca_title, "바리스타", topcit)
+    assert s >= LIKELY_THRESHOLD and "+3 시험 주관기관 도메인 (config issuers)" in why, (s, why)
+    s, _ = official_score("www.coffee-shop.co.kr", exam_token_sets("바리스타 2급"), kca_title, "", topcit)
     assert s < LIKELY_THRESHOLD, s
     print("ok")

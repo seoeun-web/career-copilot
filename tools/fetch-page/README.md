@@ -1,6 +1,8 @@
 # fetch-page
 
-Standalone HTTP tool exposing `POST /fetch`. One call —
+Standalone HTTP tool exposing `POST /fetch` (and `POST /fetch/text`, the same
+JSON labeled text/plain — the path Dify uses, since Dify shows an
+application/json reply to the agent twice). One call —
 `fetch_page(url, exam_name)` — explores the same site from `url` on its
 own (up to 8 pages, 40 seconds), scores every page it reads, and returns
 the single best page's exam-schedule events. The same rules apply to every
@@ -122,7 +124,8 @@ where the next succeeds.
    never repeats the name; multi-exam sites like HSK or KPC still need the
    specific name). If still nothing matches, every event is returned with
    `exam_matched: false` — and nothing is saved to 보관함 or learned.
-3. **Upcoming first**, then at most 15 (`total_events` is the full count).
+3. **Upcoming first**, then at most 15 (`total_events` is the full count,
+   `truncated: true` when it is larger).
 4. **complete** is judged on the filtered events: an exam-day-labeled event
    dated today or later AND a registration-labeled event, AND the exam
    matched. Exam-day labels: 시험일/시험일자/시험일시/국내시험일/응시일/
@@ -142,8 +145,9 @@ where the next succeeds.
 6. **Response dedup**: one event per (start, end, text), the one with
    label and row kept (보관함 still gets every labeled event).
 
-**Response cache**: the same url — or a url that was the previous
-answer's `final_url` or in its `visited` — asked again within 10 minutes
+**Response cache**: the same url — or the previous answer's `final_url` —
+asked again within 10 minutes (never another `visited` url: a page passed
+through while exploring is a different page, e.g. another grade's schedule)
 with the same exam_name/source_type returns that answer at once with
 `cached: true` (`"retry": true` bypasses it). In-process, per server.
 
@@ -286,7 +290,9 @@ serve their Korean labels.
 
 A start site that is neither allowlisted nor `.go.kr` gets
 `official_score` + `official_signals` from its first readable page: exam
-name's Latin spelling in the domain (+3), exam name in `<title>` (+2) /
+name's Latin spelling in the domain (+3) — or the exam's issuer domain from
+`config/official.yaml` `issuers` (+3, e.g. kca-coffee.org for 바리스타) —
+exam name in `<title>` (+2) /
 footer (+1), `.or.kr`/`.re.kr`/`.ac.kr` (+2), `search_rank` 1–3 (+2),
 linked from an allowlisted/`.go.kr` page fetch-page has read (+3, the
 `official_link` table), a 접수/일정 menu (+1); academy/blog/cafe/wiki/shop
@@ -383,7 +389,8 @@ type="실패 사례"` lists them; `sites_yaml_후보: true` marks resolved ones.
 ## Response shape
 
 `{"success": true, "상태": "읽음"|"로그인 필요"|"읽을 수 없음", "source",
-"fetchedAt", "events": [...≤15], "total_events", "verified_official",
+"fetchedAt", "events": [...≤15], "total_events", "truncated", "rounds"
+(≤10, see below), "verified_official",
 "official_score"/"official_signals" (non-allowlisted start site),
 "method", "complete" (or "status": "다음 회차 미공고" + "last_round"),
 "notice_url", "cached", "exam_matched" (with exam_name), "final_url" (when
@@ -392,7 +399,19 @@ not `url`), "learned_from" (when the learned route won), "visited":
 links, `[ ]` → `「 」`), "message"}`. Events: `group`, `group_hint`, `row`,
 `label`, `start`, `end`, `text` (≤ ~120 chars around the date), `context`
 (only when no label), `year_known`, `year_from_2digit`,
-`year_from_context`, `popup` — empty/false ones omitted. Pre-request
+`year_from_context`, `popup`, `round`/`title_unreadable` (round-title
+tables) — empty/false ones omitted.
+
+**Round-title tables** (`tables.py` 5, e.g. kca-coffee.org): group headers
+(필기 / 실기) each over a "제목 | 일시" pair, every title naming its round and
+stage ("145-2회(2급)필기 접수"). The groups are independent lists, so a date
+takes round/stage from the title beside it and its type from the group
+header — never from the row. Year-less "1/9" cells take the year nearest the
+previous date in the table ("2026년 12/21" … "1/4" → 2027). `rounds` regroups
+them: `{"round", "track", "필기": {"접수", "시험", "발표"}, "실기": {…}}`, only
+rounds with a date today or later, `misaligned: true` when a type's dates
+are out of 접수 < 시험 < 발표 order, a title names the other type, or a stage
+has two dates; `rounds_truncated`/`total_rounds` past 10. Pre-request
 failures: `{"success": false, "message": "요청 실패: …"}`.
 
 ## F. Regression set (`tests/`)
@@ -410,7 +429,8 @@ visited, seconds, response KB.
 .venv/bin/python3 tests/run_sites.py --record   # log pass/fail flips to 변경 알림
 .venv/bin/python3 tests/run_sites.py --no-failures  # skip the 실패 사례 retry
 python3 tests/test_login.py && python3 tests/test_failure_cause.py \
-  && python3 tests/test_auto_register.py && python3 official.py  # rule self-checks
+  && python3 tests/test_auto_register.py && python3 tests/test_rounds.py \
+  && python3 official.py  # rule self-checks
 ```
 
 After the sites, the 5 unresolved 실패 사례 retried longest ago (not

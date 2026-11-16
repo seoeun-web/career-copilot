@@ -16,3 +16,9 @@ probation_days: 14
 
 # Auto-revocation: this many consecutive failed fetches of the domain.
 revoke_after_failures: 3
+
+# 시험 주관·발급기관 도메인 (base domain: [시험명 낱말, ...]). 도메인에 시험명이
+# 없어도 exam_name의 낱말 하나가 맞으면 "도메인이 시험명과 무관"(-2) 대신 +3.
+# 공식 판정 점수에만 쓰인다 — allowlist(보관함·학습 경로)와는 별개.
+issuers:
+  kca-coffee.org: [바리스타]   # (사)한국커피협회, 바리스타 자격 발급기관
