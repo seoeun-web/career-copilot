@@ -10,6 +10,8 @@ StartLimitBurst=5
 [Service]
 # Boot-time user manager has a bare PATH; npx comes from mise shims, cloudflared from ~/.local/bin.
 Environment=PATH=/home/student123/.local/share/mise/shims:/home/student123/.local/bin:/usr/local/bin:/usr/bin
+# User units can't wait on the system's network-online.target, so wait for DNS here instead.
+ExecStartPre=/bin/sh -c 'until getent hosts api.trycloudflare.com >/dev/null; do sleep 2; done'
 ExecStart=/home/student123/.local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 --url http://127.0.0.1:8790
 ExecStartPost=/home/student123/career-copilot/tools/dify-gateway/vercel-sync.sh
 TimeoutStartSec=420
