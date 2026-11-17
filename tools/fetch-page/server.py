@@ -1040,16 +1040,23 @@ def save_verified_events_to_cache(
 
 
 def prioritize_events(events: list[dict], today: date, limit: int) -> tuple[list[dict], int]:
-    """Rows with a start/end date on or after `today` are listed first
-    (document order preserved within each group); events whose date can't
-    be parsed (e.g. "M월 D일", no year) are treated as not-clearly-future.
+    """Events still running (end, else start, on or after `today`) come first,
+    together with every other event of the same round/row, so a round's past
+    접수 기간 is not cut away from its upcoming 시험일. Document order is kept
+    within each group; events whose date can't be parsed (e.g. "M월 D일", no
+    year) are treated as not-clearly-future.
     Returns (events capped at `limit`, total count before capping)."""
-    total = len(events)
-    future, other = [], []
-    for ev in events:
-        d = parse_date_loose(ev.get("start")) or parse_date_loose(ev.get("end"))
-        (future if d is not None and d >= today else other).append(ev)
-    return (future + other)[:limit], total
+    def live(ev: dict) -> bool:
+        d = parse_date_loose(ev.get("end")) or parse_date_loose(ev.get("start"))
+        return d is not None and d >= today
+
+    def key(ev: dict):
+        return ev.get("round") or ev.get("row")
+
+    live_rounds = {key(ev) for ev in events if live(ev) and key(ev)}
+    first = [ev for ev in events if live(ev) or (key(ev) and key(ev) in live_rounds)]
+    rest = [ev for ev in events if not (live(ev) or (key(ev) and key(ev) in live_rounds))]
+    return (first + rest)[:limit], len(events)
 
 
 def looks_like_login_url(url: str) -> bool:
