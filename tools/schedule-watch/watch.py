@@ -34,7 +34,6 @@ import urllib.request
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
 import notion_client  # noqa: E402
 

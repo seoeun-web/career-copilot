@@ -12,7 +12,6 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from notion_client import ConfigError, notion_request, paginate  # noqa: E402,F401  (paginate/token helpers: home.py reads them here)
 from notion_client import extract_page_id_from_url, get_notion_token  # noqa: E402,F401
 

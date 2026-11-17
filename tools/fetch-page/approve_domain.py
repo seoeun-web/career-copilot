@@ -30,7 +30,6 @@ import urllib.request
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import official  # noqa: E402
 import schedule_cache_store as store  # noqa: E402

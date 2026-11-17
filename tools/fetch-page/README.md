@@ -29,7 +29,7 @@ Headless rendering, PDF and HWP text and the regression runner need
 packages the system Python (PEP 668, no system `pip`) doesn't have:
 
 ```bash
-cd dify/tools/fetch-page
+cd ~/career-copilot/tools/fetch-page
 uv venv .venv
 uv pip install --python .venv/bin/python playwright pdfminer.six pyhwp six pyyaml
 ```

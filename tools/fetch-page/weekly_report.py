@@ -24,7 +24,6 @@ from datetime import datetime, time, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.dirname(HERE)
-sys.path.insert(0, TOOLS_DIR)
 sys.path.insert(0, HERE)
 import schedule_cache_store as store  # noqa: E402
 

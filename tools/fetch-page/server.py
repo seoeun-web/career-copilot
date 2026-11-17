@@ -33,7 +33,6 @@ from zoneinfo import ZoneInfo
 # schedule cache (see its docstring). fetch-page is its only automatic
 # writer; notion-records only reads it, schedule-watch writes through the
 # same upsert_cache_entry function.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

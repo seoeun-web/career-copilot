@@ -36,6 +36,17 @@ pyhwp + six, pyyaml — headless browser, PDF/HWP text, regression runner;
 see its README) —
 `start-tool-servers.sh` uses it automatically when present.
 
+## 공유 모듈 설치 (한 번만)
+
+`notion_client.py`와 `schedule_cache_store.py`는 `pyproject.toml`로 묶여 있어서, 각 도구가 `sys.path`를 고치지 않고 바로 import한다. 쓰는 인터프리터마다 한 번 설치한다:
+
+```bash
+cd ~/career-copilot/tools
+uv pip install -e . --python fetch-page/.venv/bin/python3          # fetch-page venv
+# 시스템 python3 (PEP 668이라 pip 설치 불가) — 사용자 site에 경로만 등록
+echo "$PWD" > "$(python3 -c 'import site;print(site.getusersitepackages())')/career_copilot_tools.pth"
+```
+
 ## Running them together
 
 `start-tool-servers.sh` starts all three servers, each sourcing its own

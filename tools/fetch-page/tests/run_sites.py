@@ -131,7 +131,6 @@ def load_real_store():
 def record(rows: list[dict]) -> None:
     """One 변경 알림 entry per site whose pass/fail changed since the last
     recorded run (first run: every failing site)."""
-    sys.path.insert(0, TOOLS_DIR)
     import schedule_cache_store as cache_store  # noqa: E402
 
     state_path = os.path.join(TOOLS_DIR, "data", "regression_last.json")

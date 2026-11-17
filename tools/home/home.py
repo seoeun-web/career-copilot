@@ -347,7 +347,6 @@ def training_courses(keyword: str) -> list[dict]:
 
 
 def _exam_names() -> list[str]:
-    sys.path.insert(0, TOOLS_DIR)
     import schedule_cache_store as store  # noqa: E402
 
     return sorted({r["exam_name"] for r in store.list_cache_entries(None)})
@@ -398,7 +397,6 @@ def cmd_interests() -> dict:
 
 
 def cmd_build() -> dict:
-    sys.path.insert(0, TOOLS_DIR)
     import schedule_cache_store as store  # noqa: E402
 
     now = datetime.now(KST)

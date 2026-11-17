@@ -17,7 +17,7 @@ fi
 pkill -f "^python3 server\.py$" 2>/dev/null || true
 sleep 1
 
-cd "$HOME"
+cd "$(dirname "$(readlink -f "$0")")"
 nohup python3 server.py > "$HOME/server.log" 2>&1 &
 disown
 

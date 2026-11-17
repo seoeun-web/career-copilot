@@ -19,7 +19,6 @@ import threading
 import urllib.parse
 from datetime import datetime
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from notion_client import ConfigError, fallback_page_url, get_notion_token, notion_request, paginate  # noqa: E402
 from records import KST, bracket_safe, rich_text_to_md  # noqa: E402
 

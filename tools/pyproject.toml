@@ -1,0 +1,13 @@
+# Shared modules the tool servers import (notion_client, schedule_cache_store).
+# Install once per interpreter so they import without sys.path edits — see README "공유 모듈 설치".
+[project]
+name = "career-copilot-tools"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["notion_client", "schedule_cache_store"]

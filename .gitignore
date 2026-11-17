@@ -16,3 +16,5 @@ __pycache__/
 .pytest_cache/
 .cache/
 *.log
+# editable install metadata (tools/pyproject.toml)
+*.egg-info/

@@ -29,7 +29,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # "변경 알림", plus marking 변경 알림 rows read); it has no write path to
 # either at all (see that module's docstring, fetch-page/server.py, and
 # ../schedule-watch/watch.py).
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import schedule_cache_store as cache_store  # noqa: E402
 import notes_ext  # noqa: E402
 from notion_client import (  # noqa: E402,F401  (shared with schedule-watch; tests read NOTION_VERSION here)
