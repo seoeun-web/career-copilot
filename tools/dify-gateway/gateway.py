@@ -11,7 +11,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALLOWED = {("POST", "/v1/chat-messages")}
-MAX_BODY = 32 * 1024
+MAX_BODY = 128 * 1024  # 홈페이지 입력 한도 2만 자 × 한글 3바이트 + 노션 안내문
 UPSTREAM = "http://localhost"
 
 
@@ -36,7 +36,9 @@ class Handler(BaseHTTPRequestHandler):
         req = urllib.request.Request(UPSTREAM + self.path, data=self.rfile.read(length), method="POST",
                                      headers={"Authorization": auth, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
+            with urllib.request.urlopen(req, timeout=120) as r:  # timeout은 읽기 한 번당 (스트리밍은 Dify가 10초마다 ping)
+                if "text/event-stream" in r.headers.get("Content-Type", ""):
+                    return self._stream(r)
                 status, body = r.status, r.read()
         except urllib.error.HTTPError as e:
             status, body = e.code, e.read()
@@ -47,6 +49,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _stream(self, r):
+        """스트리밍 응답은 모으지 않고 바로 넘긴다: 터널(100초 무응답이면 끊음)에 ping이 흘러야 긴 답이 안 끊긴다.
+        본문 끝은 연결 종료로 알린다 (HTTP/1.0)."""
+        self.send_response(r.status)
+        self.send_header("Content-Type", r.headers.get("Content-Type"))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            while chunk := r.read1(65536):
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass  # 상대가 끊었거나 Dify가 멈춤: 여기서 끝낸다
 
     do_POST = do_GET = do_PUT = do_DELETE = do_PATCH = _handle
 
