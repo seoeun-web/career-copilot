@@ -40,3 +40,9 @@ assert S._cached_response("https://x.or.kr/a", "U", None) is None
 # 미공고 isn't a 실패 사례.
 assert S._failure_cause({"상태": "읽음", "exam_matched": True, "status": "다음 회차 미공고"}) is None
 print("ok")
+
+# 다음 회차 미공고: "공고되지 않았다"고 단정하지 않고, 공식 발표를 검색하라는 next_action
+import inspect as _insp
+_src = _insp.getsource(S._fetch_page)
+assert "공고가 없다는 뜻은 아님" in _src and 'result["next_action"]' in _src
+print("ok next_action")

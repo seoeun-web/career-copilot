@@ -40,14 +40,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [url]
               properties:
                 url:
                   type: string
                   description: >-
                     Start page, https. Usually the exam site's main page.
                     A site off the allowlist is explored only within itself
-                    and scored (official_score).
+                    and scored (official_score). Leave empty (with exam_name)
+                    to read the source found before for that exam (학습 경로);
+                    if there is none the reply has status "no_route" — then
+                    search and call again with source_type "search".
                 exam_name:
                   type: string
                   description: >-
@@ -67,9 +69,11 @@ paths:
                     "official" (default): an allowlisted start site may
                     follow links across the allowlist; any other start site
                     stays on itself. "user"/"search" (a link from the user
-                    or a search result) always stay on that one site and
-                    never write 보관함/학습 경로. https, private-IP blocking
-                    and login detection always apply.
+                    or a search result) always stay on that one site.
+                    "search" on an official or likely-official site saves
+                    the page as the exam's 학습 경로, so next time it can be
+                    read with exam_name only; "user" never does. https,
+                    private-IP blocking and login detection always apply.
                 search_rank:
                   type: integer
                   minimum: 1

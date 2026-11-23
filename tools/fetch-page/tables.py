@@ -83,6 +83,22 @@ def cell_year(text: str, ci: int, anchor, spans_fn) -> int:
     return y
 
 
+PROSE_CELL_CHARS = 300  # 이보다 긴 칸은 표 값이 아니라 본문(문장)으로 본다
+
+
+_SENT_END = re.compile(r"(?<=다\.)\s|(?<=[.!?])\s(?=[가-힣A-Z])")
+
+
+def _sentence_context(line: str, pos: int, end_pos: int, limit: int = 260) -> str:
+    """본문 속 날짜: 그 문장과 바로 앞 문장 (누가·무슨 시험의 날짜인지가 앞 문장에 있을 때가 많다)."""
+    ends = [m.end() for m in _SENT_END.finditer(line)]
+    start = max([e for e in ends if e <= pos] or [0])
+    prev = max([e for e in ends if e < start] or [0])
+    stop = min([e for e in ends if e >= end_pos] or [len(line)])
+    text = line[prev:stop].strip()
+    return text if len(text) <= limit else "…" + line[max(prev, pos - limit // 2): min(stop, end_pos + limit // 2)].strip() + "…"
+
+
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
@@ -272,11 +288,15 @@ def extract_table_events(
             line = _clean(text)
             if not line or is_boilerplate(line):
                 return
-            for sp in cell_spans(line, ctx_year):
+            prose = len(line) > PROSE_CELL_CHARS
+            # 본문에서는 "3.5점" 같은 소수를 3월 5일로 읽지 않는다 (md_dot은 표 칸의 "3.7." 표기용)
+            spans = spans_fn(line, context_year=year or ctx_year) if prose else cell_spans(line, ctx_year)
+            for sp in spans:
                 # A real column title wins; a blanket one (caption/heading)
                 # yields to a label written right before the date in the cell.
+                # A prose cell (보도자료 본문 under "제목") uses only what is written next to the date.
                 sniffed = sniff_label(line[: sp.pos])
-                label = (sniffed or col_label) if blanket_label else (col_label or sniffed)
+                label = sniffed if prose else (sniffed or col_label) if blanket_label else (col_label or sniffed)
                 ev = {
                     "group": group, "row": row_label, "label": label,
                     "start": sp.start, "end": sp.end,
@@ -287,7 +307,10 @@ def extract_table_events(
                     "year_known": sp.year_known, "year_from_2digit": sp.year_from_2digit,
                     "year_from_context": sp.year_from_context,
                 }
-                if not label:
+                if prose:
+                    ev["context"] = _sentence_context(line, sp.pos, sp.end_pos)
+                    ev["prose"] = True
+                elif not label:
                     ev["context"] = context_window(line, sp.pos, sp.end_pos)
                 if popup:
                     ev["popup"] = True
@@ -367,6 +390,8 @@ def extract_table_events(
                 t = _clean(c["text"])
                 if not t or t in ("-", "–", "—"):
                     continue
+                if cell_spans(t) and (c.get("spanned") or int(c.get("rowspan") or 1) > 1) and parts:
+                    continue  # 위 행에서 이어진 날짜 칸(공통 접수기간) 너머의 차수 칸까지 제목에 넣는다
                 if cell_spans(t) or len(parts) >= 3:
                     break
                 if t not in parts:

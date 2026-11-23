@@ -56,7 +56,7 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_REDIRECTS = 5
 JS_ONLY_TEXT_THRESHOLD = 200  # heuristic: fewer non-whitespace chars than this looks like a JS shell
 MAX_SOFT_REDIRECTS = 3  # meta-refresh / script-redirect / frame hops, separate from HTTP 3xx hops
-MAX_EVENTS = 15  # events capped in the response; total_events reports the true count
+MAX_EVENTS = 40  # events capped in the response; total_events reports the true count (5급 공채처럼 행이 많은 표가 잘리지 않게)
 MAX_ROUNDS = 10  # rounds (paired 회차 tables) with a date today or later, capped in the response
 MAX_LINKS = 8  # links capped in the response
 MAX_PDF_CANDIDATES = 5  # how many 일정/시행계획/시험안내-ish links are tried as a PDF, step 4
@@ -1655,6 +1655,9 @@ def assess(events: list[dict], exam_name: str | None, page_title: str, today: da
         matched = [ev for ev in events if _tokens_match(_event_hay(ev), token_sets)]
         if not matched:
             matched = [ev for ev in events if _tokens_match(_event_hay(ev) + "|" + title_hay, token_sets)]
+        if matched and all(ev.get("prose") for ev in matched):
+            # 본문(보도자료 등)은 한 글이 한 주제: 시험 이름이 앞 문단에만 있는 날짜도 함께 넘긴다 (문맥은 context에)
+            matched = [ev for ev in events if ev.get("prose")]
     else:
         matched = list(events)
     exam_matched = bool(matched) if token_sets else True
@@ -2017,7 +2020,9 @@ class _Explorer:
                   if HEADLESS_AVAILABLE else None)
             body = hl.html.encode() if hl and hl.html and not is_widget_path(hl.final_url) else None
         else:
-            body = _fetch_plain_bytes(route["url"], route.get("http_method", "GET"))
+            # 학습 경로는 이미 확인된 공식 페이지: 허용 목록 밖(*.go.kr 등)이어도 그 사이트는 읽는다 (https·사설 IP 검사는 그대로)
+            host = urllib.parse.urlsplit(route["url"]).hostname or ""
+            body = _fetch_plain_bytes(route["url"], route.get("http_method", "GET"), {derive_base_domain(host)} if host else None)
         if body is None:
             self.learned_state = "unreadable"
             return None
@@ -2283,7 +2288,7 @@ def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool,
     unreadable this time (a transient failure is schedule-watch's to count,
     not a reason to swap in whatever else was found); an incomplete-but-
     usable one is saved only when no route exists yet."""
-    if not exam_name or source_type not in (None, "official") or not verified:
+    if not exam_name or source_type == "user" or not verified:  # 검색으로 찾은 출처도 공식(인정·likely)이면 배운다
         return
     if method == "redirect":
         method = "html"
@@ -2302,6 +2307,13 @@ def fetch_page(url, source_type: str | None = None, exam_name: str | None = None
                search_rank: int | None = None, retry: bool = False) -> dict:
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
     a failure isn't counted again; a full success still resolves it."""
+    if not url:  # 주소 없이 시험명만: 예전에 찾은 출처(학습된 경로)를 읽는다. 없으면 검색하라고 알린다
+        route = cache_store.get_learned_route(exam_name) if exam_name else None
+        if not route:
+            return {"success": False, "status": "no_route",
+                    "message": f"'{exam_name or ''}'에 저장된 출처가 없습니다. naver_search로 공식 페이지를 찾은 뒤 fetch_page(source_type=search)로 읽으세요"}
+        url = route["url"]
+        source_type = "official" if is_verified_official(urllib.parse.urlsplit(url).hostname or "") else "search"
     if not retry and (hit := _cached_response(url, exam_name, source_type)) is not None:
         return hit
     _call_approved.domains = _approved_domains()
@@ -2420,7 +2432,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
 
     # Step 0: a learned route is simply the first page visited; if it is
     # already complete for this exam, nothing else is fetched.
-    if exam_name and official_call:
+    if exam_name and source_type != "user":
         route = cache_store.get_learned_route(exam_name)
         if route:
             ex.visit_learned(route)
@@ -2470,7 +2482,9 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     # was given) — a page about a different exam never lands under this name.
     _decorate_and_cache(events, final_url, source_type, exam_name, save=best["exam_matched"])
     if best["exam_matched"] and (best["usable"] or complete):
-        _maybe_learn(exam_name, source_type, verified, final_url, best["method"], complete, ex.learned_state,
+        learnable = verified or (ex.verified_value(final_host) == "likely"
+                                 and not _official.is_denied(final_host, (ex.official or {}).get("title", "")))
+        _maybe_learn(exam_name, source_type, learnable, final_url, best["method"], complete, ex.learned_state,
                      allow_headless=bool(best.get("over_widget")))
     record_status(complete, final_url)
 
@@ -2518,9 +2532,9 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         result["complete"] = complete
         if next_events:
             result["notice_url"] = notice_url
-        elif not complete and best["exam_matched"] and not any(
-                (d := _event_date(ev)) and d >= today for ev in events):
-            result["status"] = "다가오는 일정 없음"  # right exam, but no date today or later at all
+        elif not complete and best["exam_matched"] and (dated := [d for ev in events if (d := _event_date(ev))]) \
+                and not any(d >= today for d in dated):
+            result["status"] = "다가오는 일정 없음"  # right exam, but no date today or later (연도 없는 날짜는 판단하지 않음)
     if exam_name:
         result["exam_matched"] = best["exam_matched"]
     if final_url != url and final_url != start_url:
@@ -2530,9 +2544,15 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     result["visited"] = visited
     if not best["exam_matched"]:
         result["message"] = f"'{exam_name}'에 해당하는 일정을 찾지 못해 페이지 전체 일정을 반환합니다"
-    elif result.get("status"):
-        result["message"] = (f"마지막 회차({last_round['name']}, {last_round['date']})가 지났고 "
-                             "다음 회차 일정은 아직 공고되지 않았습니다")
+    elif result.get("status") == "다음 회차 미공고":
+        # 이 사이트(일정 페이지·공지 게시판)에서 못 찾았을 뿐, 공고가 없다는 뜻은 아니다: 다른 공식 발표를 찾게 한다
+        result["message"] = (f"마지막 회차({last_round['name']}, {last_round['date']})가 지났고, "
+                             "이 사이트에서는 다음 회차 일정을 찾지 못했습니다 (공고가 없다는 뜻은 아님)")
+        nxt = int(last_round["date"][:4]) + 1
+        result["next_action"] = (f"'아직 공고되지 않았다'고 답하기 전에 naver_search(kind=web)를 한 번 호출해 queries에 "
+                                 f"'{exam_name or ''} {nxt}년도 시험 일정', '{exam_name or ''} {nxt} 일정 발표 보도자료'를 넣고, "
+                                 "시행기관·정부 부처의 공식 발표(보도자료·공고)가 있으면 fetch_page(source_type=search)로 읽어 답할 것. "
+                                 "그래도 없을 때만 다음 회차가 아직 공고되지 않았다고 말할 것.")
     elif next_events:
         result["message"] = "지난 회차 일정과 함께, 공지 게시판에서 찾은 다음 회차 일정을 반환합니다"
     elif not complete:
