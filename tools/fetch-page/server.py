@@ -2706,7 +2706,8 @@ class FetchHandler(BaseHTTPRequestHandler):
 
         logger.info("fetch request received")
         if data.get("sections"):  # 본문 섹션 모드: 일정 추출 대신 제목별 본문
-            self._send_json(200, read_sections(data.get("url"), data.get("sections") if isinstance(data.get("sections"), list) else [data.get("sections")]))
+            secs = data.get("sections")  # 배열이 정석이지만 모델이 '응시자격, 서류심사' 문자열로 보내도 받는다
+            self._send_json(200, read_sections(data.get("url"), secs if isinstance(secs, list) else re.split(r"[,，、]", str(secs))))
             return
         self._send_json(
             200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
