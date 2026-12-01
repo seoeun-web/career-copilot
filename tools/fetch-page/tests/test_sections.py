@@ -72,4 +72,10 @@ assert r["sections"][0]["keyword"] == "서류심사" and "서류심사" in r["se
 server._documents.extract_document = lambda body: ("pdf", None, True)
 r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["응시자격"])
 assert r["상태"] == "읽을 수 없음" and "이미지" in r["message"], r
+
+# 분량 공평 분배: 앞 제목이 상한을 다 써도 뒤 제목이 잘리지 않는다
+many = "\n".join(f"{h}\n" + ("이 제목의 본문 설명이 길게 이어지는 문장입니다. " * 80) for h in ["응시자격", "서류심사", "검정과목", "응시수수료", "일정"] * 2)
+secs, missing = server.find_sections(many, ["응시자격", "서류심사", "검정과목", "응시수수료", "일정"])
+assert not missing and {s["keyword"] for s in secs} == {"응시자격", "서류심사", "검정과목", "응시수수료", "일정"}, missing
+assert min(len(s["text"]) for s in secs) >= 200 and sum(len(s["text"]) for s in secs) <= server.SECTIONS_TOTAL
 print("ok")

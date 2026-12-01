@@ -232,7 +232,7 @@ and runnable, not on a real schedule HWP (none was found on the test sites).
 ## Body sections (`sections`)
 
 `{"url": ..., "sections": ["응시자격", "서류심사"]}` skips schedule extraction and reads just that one page
-(HTML, PDF, HWP/HWPX) for the text after each heading: up to 2 places per heading, 1500 chars each, 6000 in all,
+(HTML, PDF, HWP/HWPX) for the text after each heading: up to 2 places per heading, 1500 chars each, 8000 in all shared fairly (one place per heading first),
 `missing` for headings not found. Headings match with spaces between letters (`자 격 요 건`); a hit followed only by
 short lines (a menu) is dropped. HTML is read static first, then rendered headless when a heading is missing
 (e.g. Q-net 종목 상세 loads its body by script); escaped HTML in the text is stripped. Same site only, https and

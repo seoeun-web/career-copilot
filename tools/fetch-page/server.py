@@ -2309,7 +2309,7 @@ def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool,
 # 일정 추출과 별개: 한 페이지(HTML·PDF·HWP/HWPX)의 본문에서 '응시자격'·'서류심사'·'검정과목' 같은 제목을 찾아
 # 그 뒤 본문을 돌려준다. 시행계획 공고 PDF의 자격 요건을 읽을 때 쓴다. 같은 사이트 안에서만, https·사설 IP 차단은 그대로.
 
-MAX_SECTIONS, SECTION_CHARS, SECTIONS_TOTAL = 5, 1500, 6000
+MAX_SECTIONS, SECTION_CHARS, SECTIONS_TOTAL = 5, 1500, 8000
 MIN_SECTION_DENSITY = 15  # 제목 뒤 줄 평균 길이가 이보다 짧으면 메뉴로 보고 버린다
 
 
@@ -2338,30 +2338,39 @@ def _plain(text: str) -> str:
 
 
 def find_sections(text: str, keywords: list[str]) -> tuple[list[dict], list[str]]:
-    """제목마다 본문이 가장 긴 곳 최대 2군데(메뉴처럼 짧은 줄만 이어지는 곳은 버림, 문서 순서로)를 SECTION_CHARS자씩.
-    전체 SECTIONS_TOTAL자 상한. (섹션 목록, 못 찾은 제목)."""
+    """제목마다 본문이 가장 긴 곳 최대 2군데(메뉴처럼 짧은 줄만 이어지는 곳은 버림). 분량은 공평하게:
+    먼저 제목마다 한 군데씩 SECTIONS_TOTAL을 나눠 주고, 남은 분량으로 두 번째 군데를 준다. (섹션 목록, 못 찾은 제목)."""
     text = re.sub(r"[ \t\xa0\u3000]+", " ", _plain(text).replace("\r", "\n"))
-    out, missing, used = [], [], 0
+    picks: dict[str, list[int]] = {}
+    missing = []
     for kw in keywords:
         hits = [m for m in _keyword_re(kw).finditer(text) if _density(text, m.start()) >= MIN_SECTION_DENSITY]
-        if not hits:
-            missing.append(kw)
-            continue
-        picked: list[int] = []
+        chosen: list[int] = []
         for m in sorted(hits, key=lambda m: -_density(text, m.start())):
             start = text.rfind("\n", 0, m.start()) + 1  # 제목 줄 처음부터
-            if all(abs(start - q) >= SECTION_CHARS for q in picked):
-                picked.append(start)
-            if len(picked) == 2:
+            if all(abs(start - q) >= SECTION_CHARS for q in chosen):
+                chosen.append(start)
+            if len(chosen) == 2:
                 break
-        for start in sorted(picked):
-            room = SECTIONS_TOTAL - used
-            if room <= 0:
-                break
-            end = min(len(text), start + min(SECTION_CHARS, room))
-            chunk = text[start:end].strip()
-            used += len(chunk)
-            out.append({"keyword": kw, "text": chunk, "truncated": end < len(text)})
+        if chosen:
+            picks[kw] = chosen
+        else:
+            missing.append(kw)
+    sizes = {kw: [0] * len(ps) for kw, ps in picks.items()}
+    first = min(SECTION_CHARS, SECTIONS_TOTAL // max(1, len(picks)))
+    for kw in picks:
+        sizes[kw][0] = first
+    seconds = [kw for kw, ps in picks.items() if len(ps) > 1]
+    room = SECTIONS_TOTAL - first * len(picks)
+    for kw in seconds:
+        sizes[kw][1] = min(SECTION_CHARS, room // len(seconds))
+    out = []
+    for kw, ps in picks.items():
+        for start, size in sorted(zip(ps, sizes[kw])):
+            if size < 200:  # 남은 분량이 너무 적으면 두 번째 군데는 뺀다
+                continue
+            end = min(len(text), start + size)
+            out.append({"keyword": kw, "text": text[start:end].strip(), "truncated": end < len(text)})
     return out, missing
 
 
