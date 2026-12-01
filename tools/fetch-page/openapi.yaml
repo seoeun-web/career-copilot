@@ -23,7 +23,7 @@ info:
     as a 실패 사례, and a likely site's successes make it a 공식 후보
     (notion-records list_record, read-only). The allowlist is changed only
     by a daily job and a shell command, never through any tool.
-  version: 3.3.0
+  version: 3.4.0
 servers:
   - url: http://host.docker.internal:8787
     description: fetch-page server.py --serve, reachable from Dify's Docker containers.
@@ -80,6 +80,19 @@ paths:
                   description: >-
                     Optional. The url's 1-based rank in the search results
                     it came from; top 3 raises official_score.
+                sections:
+                  type: array
+                  maxItems: 5
+                  items: { type: string }
+                  description: >-
+                    본문 섹션 모드. 일정 대신 이 페이지(HTML·PDF·HWP 공고문)의
+                    본문에서 제목(예: "응시자격", "서류심사", "검정과목",
+                    "시험과목")을 찾아 그 뒤 본문을 sections로 돌려준다(제목마다
+                    최대 2군데, 1500자씩, 전체 6000자). 시행계획 공고 PDF나
+                    자격 안내 페이지의 응시자격·서류심사 조건을 읽을 때 쓴다.
+                    url이 필요하고 그 한 페이지만 읽으며(탐색·저장 없음),
+                    exam_name·source_type은 쓰지 않는다. 못 찾은 제목은
+                    missing에 온다.
       responses:
         "200":
           description: >-
@@ -91,6 +104,22 @@ paths:
                 type: object
                 properties:
                   success: { type: boolean }
+                  sections:
+                    type: array
+                    description: >-
+                      sections를 보냈을 때만. [{keyword, text, truncated}] —
+                      제목 줄부터 이어지는 본문(원문 그대로, 태그 제거).
+                      이 본문을 근거로 답하고 출처(source 주소)를 밝힐 것.
+                    items:
+                      type: object
+                      properties:
+                        keyword: { type: string }
+                        text: { type: string }
+                        truncated: { type: boolean }
+                  missing:
+                    type: array
+                    items: { type: string }
+                    description: sections 중 본문에서 찾지 못한 제목.
                   상태:
                     type: string
                     enum: ["읽음", "로그인 필요", "읽을 수 없음"]

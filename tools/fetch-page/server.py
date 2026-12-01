@@ -16,6 +16,7 @@ import ipaddress
 import json
 import logging
 import os
+import html
 import re
 import socket
 import sys
@@ -2303,6 +2304,112 @@ def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool,
     cache_store.save_learned_route(exam_name, url, method, hostname)
 
 
+# --- 본문 섹션 모드 (sections) ------------------------------------------------
+#
+# 일정 추출과 별개: 한 페이지(HTML·PDF·HWP/HWPX)의 본문에서 '응시자격'·'서류심사'·'검정과목' 같은 제목을 찾아
+# 그 뒤 본문을 돌려준다. 시행계획 공고 PDF의 자격 요건을 읽을 때 쓴다. 같은 사이트 안에서만, https·사설 IP 차단은 그대로.
+
+MAX_SECTIONS, SECTION_CHARS, SECTIONS_TOTAL = 5, 1500, 6000
+MIN_SECTION_DENSITY = 15  # 제목 뒤 줄 평균 길이가 이보다 짧으면 메뉴로 보고 버린다
+
+
+def _keyword_re(kw: str) -> re.Pattern:
+    """제목 글자 사이 공백을 허용한다 ('자 격 요 건' = '자격요건')."""
+    return re.compile(r"\s*".join(map(re.escape, re.sub(r"\s+", "", kw))))
+
+
+def _density(text: str, pos: int) -> float:
+    """pos 뒤 10줄의 평균 길이. 메뉴(짧은 줄의 나열)에 걸린 제목은 낮다."""
+    lines = [ln for ln in text[pos:pos + 1200].split("\n")[1:11] if ln.strip()]
+    return sum(len(ln.strip()) for ln in lines) / len(lines) if lines else 0.0
+
+
+def _plain(text: str) -> str:
+    """본문에 HTML이 글자로 들어 있는 곳(큐넷 종목 상세 등)이 있어 태그·스타일을 지우고 줄을 살린다."""
+    if "<" not in text and "&lt;" not in text:
+        return text
+    t = html.unescape(html.unescape(text))
+    t = re.sub(r"<(style|script)\b.*?</\1>", " ", t, flags=re.S | re.I)
+    t = re.sub(r"<br\s*/?>|</(p|tr|li|td|th|div|h\d)>", "\n", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", " ", t)
+    return "\n".join(ln.strip() for ln in t.split("\n") if ln.strip())
+
+
+def find_sections(text: str, keywords: list[str]) -> tuple[list[dict], list[str]]:
+    """제목마다 본문이 가장 긴 곳 최대 2군데(메뉴처럼 짧은 줄만 이어지는 곳은 버림, 문서 순서로)를 SECTION_CHARS자씩.
+    전체 SECTIONS_TOTAL자 상한. (섹션 목록, 못 찾은 제목)."""
+    text = re.sub(r"[ \t\xa0\u3000]+", " ", _plain(text))
+    out, missing, used = [], [], 0
+    for kw in keywords:
+        hits = [m for m in _keyword_re(kw).finditer(text) if _density(text, m.start()) >= MIN_SECTION_DENSITY]
+        if not hits:
+            missing.append(kw)
+            continue
+        picked: list[int] = []
+        for m in sorted(hits, key=lambda m: -_density(text, m.start())):
+            start = text.rfind("\n", 0, m.start()) + 1  # 제목 줄 처음부터
+            if all(abs(start - q) >= SECTION_CHARS for q in picked):
+                picked.append(start)
+            if len(picked) == 2:
+                break
+        for start in sorted(picked):
+            room = SECTIONS_TOTAL - used
+            if room <= 0:
+                break
+            end = min(len(text), start + min(SECTION_CHARS, room))
+            chunk = text[start:end].strip()
+            used += len(chunk)
+            out.append({"keyword": kw, "text": chunk, "truncated": end < len(text)})
+    return out, missing
+
+
+def read_sections(url: str, keywords: list) -> dict:
+    """url 한 페이지에서 keywords 제목의 본문. HTML은 정적 → (제목이 없거나 너무 짧으면) 헤드리스 순."""
+    kws = list(dict.fromkeys(k.strip() for k in keywords or [] if isinstance(k, str) and k.strip()))[:MAX_SECTIONS]
+    if not url:
+        return _fail("sections를 쓸 때는 url이 필요합니다 (공고문·안내 페이지 주소)")
+    if not kws:
+        return _fail(f"sections에 찾을 제목을 1~{MAX_SECTIONS}개 넣으세요 (예: 응시자격, 서류심사, 검정과목)")
+    host = urllib.parse.urlsplit(url).hostname or ""
+    override = {derive_base_domain(host)} if host else set()
+    if (why := validate_url_or_reason(url, override)) is not None:
+        return _fail(why)
+    _polite_wait(url)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=REQUEST_HEADERS), timeout=_timeout()) as resp:
+            final = resp.geturl()
+            if (why := validate_url_or_reason(final, override)) is not None:
+                return _fail(why)
+            body = resp.read(MAX_PDF_BYTES + 1)
+            charset = resp.headers.get_content_charset() or "utf-8"
+    except Exception as e:
+        return {**_result("읽을 수 없음", url, f"페이지를 열지 못했습니다 ({type(e).__name__})"), "sections": [], "missing": kws}
+    if len(body) > MAX_PDF_BYTES:
+        return {**_result("읽을 수 없음", final, "문서가 10MB를 넘어 읽지 않았습니다"), "sections": [], "missing": kws}
+    kind, text, image_only = _documents.extract_document(body)
+    method = kind
+    if kind is None:
+        try:
+            html = body.decode(charset, errors="replace")
+        except LookupError:
+            html = body.decode("utf-8", errors="replace")
+        text, method = parse_page(html).get_text(), "static"
+        if HEADLESS_AVAILABLE and (len(text) < 300 or find_sections(text, kws)[1]):  # 못 찾은 제목이 있으면 화면을 그려서 다시
+            hl = _headless.render_and_sniff(final, override, timeout_s=20)
+            if hl and hl.html and not hl.final_url.startswith("chrome-error"):
+                t2 = parse_page(hl.html).get_text()
+                if len(find_sections(t2, kws)[1]) < len(find_sections(text, kws)[1]):  # 더 많은 제목을 찾았을 때만
+                    text, method = t2, "headless"
+    if not text:
+        why = "이미지로만 된 문서라 글자를 읽을 수 없습니다" if image_only else "본문 글자를 읽지 못했습니다"
+        return {**_result("읽을 수 없음", final, why), "method": method, "sections": [], "missing": kws}
+    secs, missing = find_sections(text, kws)
+    msg = "" if secs and not missing else (f"본문에서 찾지 못한 제목: {', '.join(missing)}. 제목을 다른 말로 바꿔 다시 부르거나, "
+                                            "그 내용이 없는 문서일 수 있다고 안내하세요" if missing else "")
+    res = _result("읽음" if secs else "읽을 수 없음", final, msg, verified_official=is_verified_official(host))
+    return {**res, "method": method, "sections": secs, "missing": missing, "text_length": len(text)}
+
+
 def fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
                search_rank: int | None = None, retry: bool = False) -> dict:
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
@@ -2596,6 +2703,9 @@ class FetchHandler(BaseHTTPRequestHandler):
             return
 
         logger.info("fetch request received")
+        if data.get("sections"):  # 본문 섹션 모드: 일정 추출 대신 제목별 본문
+            self._send_json(200, read_sections(data.get("url"), data.get("sections") if isinstance(data.get("sections"), list) else [data.get("sections")]))
+            return
         self._send_json(
             200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
                             search_rank=data.get("search_rank"), retry=data.get("retry") is True)

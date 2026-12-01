@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""본문 섹션 모드(sections) self-check: run `python3 tests/test_sections.py` (네트워크 없음)."""
+import os
+import sys
+import tempfile
+
+os.environ["SCHEDULE_CACHE_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="fp-sections-"), "c.db")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import server  # noqa: E402
+
+MENU = "\n".join(["원서접수", "응시자격", "합격자발표", "확인서", "자료실", "응시자격서류", "고객지원"] * 3)
+BODY = ("□ 응시자격\n2급: 대학 졸업(예정)자로서 2급 청소년지도사 자격검정에 필요한 과목 모두를 전공과목으로 이수한 사람\n"
+        "대학원 학위과정 수료(예정)자로서 필요한 과목을 전공과목으로 이수한 사람\n"
+        "응시자격 서류심사 기준일은 서류심사 마감일이며 졸업예정자는 기한까지 졸업해야 합니다\n")
+
+# 메뉴의 '응시자격'은 버리고 본문을 고른다
+secs, missing = server.find_sections(MENU + "\n" + BODY, ["응시자격", "검정과목"])
+assert missing == ["검정과목"], missing
+assert secs and all(s["keyword"] == "응시자격" for s in secs), secs
+assert secs[0]["text"].startswith("□ 응시자격") and "전공과목으로 이수한 사람" in secs[0]["text"], secs[0]
+assert not any(s["text"].startswith("응시자격\n합격자발표") for s in secs), "메뉴 조각을 고르면 안 됨"
+
+# 메뉴뿐이면 못 찾은 것으로 (헤드리스로 다시 그리게)
+assert server.find_sections(MENU, ["응시자격"]) == ([], ["응시자격"])
+
+# 글자 사이 공백 허용, HTML이 글자로 들어 있어도 태그를 지운다
+html_text = ('&lt;p style="FONT-SIZE: 9pt"&gt;&lt;span&gt;자 격 요 건&lt;/span&gt;&lt;/p&gt;'
+             '&lt;td&gt;대학 졸업 후 청소년육성업무에 종사한 경력이 2년 이상인 사람으로서 다른 법령에서 인정받은 사람&lt;/td&gt;'
+             '&lt;td&gt;고등학교 졸업 후 청소년육성업무에 종사한 경력이 8년 이상인 사람으로 인정받은 사람&lt;/td&gt;')
+secs, missing = server.find_sections(html_text, ["자격요건"])
+assert not missing and "<" not in secs[0]["text"] and "style" not in secs[0]["text"], secs
+assert "경력이 2년 이상인 사람" in secs[0]["text"], secs
+
+# 한 제목에 최대 2군데, 전체 상한
+long = "\n".join(f"검정과목 {i}\n" + ("청소년활동 청소년문화 청소년심리 및 상담 과목 설명이 이어집니다. " * 30) for i in range(5))
+secs, _ = server.find_sections(long, ["검정과목"])
+assert len(secs) == 2 and sum(len(s["text"]) for s in secs) <= server.SECTIONS_TOTAL, [len(s["text"]) for s in secs]
+
+# 입력 검사: url·제목 필요, https만, 다른 사이트로 넘어가지 않음
+assert server.read_sections("", ["응시자격"])["success"] is False
+assert "1~5개" in server.read_sections("https://www.q-net.or.kr/x", [" ", ""])["message"]
+assert "https" in server.read_sections("http://www.q-net.or.kr/x", ["응시자격"])["message"]
+
+
+# PDF 공고문: 문서 본문에서 찾는다 (urlopen·문서 추출은 가짜)
+class FakeResp:
+    def __init__(self, body):
+        self.body, self.headers = body, type("H", (), {"get_content_charset": lambda self: None})()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def geturl(self):
+        return "https://www.q-net.or.kr/notice/2027_plan.pdf"
+
+    def read(self, n):
+        return self.body
+
+
+server.urllib.request.urlopen = lambda req, timeout=None: FakeResp(b"%PDF-1.7 fake")
+server._polite_wait = lambda url: None
+server._documents.extract_document = lambda body: ("pdf", "2027년도 시행계획\n" + BODY.replace("□ 응시자격", "4. 응시자격 및 서류심사"), False)
+r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["서류심사", "응시자격"])
+assert r["상태"] == "읽음" and r["method"] == "pdf" and not r["missing"], r
+assert r["sections"][0]["keyword"] == "서류심사" and "서류심사" in r["sections"][0]["text"], r["sections"]
+server._documents.extract_document = lambda body: ("pdf", None, True)
+r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["응시자격"])
+assert r["상태"] == "읽을 수 없음" and "이미지" in r["message"], r
+print("ok")
