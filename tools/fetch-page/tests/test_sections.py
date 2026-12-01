@@ -9,6 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import server  # noqa: E402
 
 MENU = "\n".join(["원서접수", "응시자격", "합격자발표", "확인서", "자료실", "응시자격서류", "고객지원"] * 3)
+# 큐넷 실제 메뉴처럼 \r\n이 섞이고 줄이 조금 긴 메뉴
+MENU2 = "\r\n \n".join(["응시자격서류 제출확인(기술자격)", "응시자격서류 제출확인(전문자격)", "응시자격서류 온라인 제출", "자격증발급신청 내역조회"] * 3)
 BODY = ("□ 응시자격\n2급: 대학 졸업(예정)자로서 2급 청소년지도사 자격검정에 필요한 과목 모두를 전공과목으로 이수한 사람\n"
         "대학원 학위과정 수료(예정)자로서 필요한 과목을 전공과목으로 이수한 사람\n"
         "응시자격 서류심사 기준일은 서류심사 마감일이며 졸업예정자는 기한까지 졸업해야 합니다\n")
@@ -22,6 +24,7 @@ assert not any(s["text"].startswith("응시자격\n합격자발표") for s in se
 
 # 메뉴뿐이면 못 찾은 것으로 (헤드리스로 다시 그리게)
 assert server.find_sections(MENU, ["응시자격"]) == ([], ["응시자격"])
+assert server.find_sections(MENU2, ["응시자격"]) == ([], ["응시자격"])
 
 # 글자 사이 공백 허용, HTML이 글자로 들어 있어도 태그를 지운다
 html_text = ('&lt;p style="FONT-SIZE: 9pt"&gt;&lt;span&gt;자 격 요 건&lt;/span&gt;&lt;/p&gt;'

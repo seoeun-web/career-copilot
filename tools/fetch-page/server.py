@@ -2319,9 +2319,11 @@ def _keyword_re(kw: str) -> re.Pattern:
 
 
 def _density(text: str, pos: int) -> float:
-    """pos 뒤 10줄의 평균 길이. 메뉴(짧은 줄의 나열)에 걸린 제목은 낮다."""
-    lines = [ln for ln in text[pos:pos + 1200].split("\n")[1:11] if ln.strip()]
-    return sum(len(ln.strip()) for ln in lines) / len(lines) if lines else 0.0
+    """pos 뒤 10줄의 평균 길이. 메뉴(짧은 줄의 나열)에 걸린 제목은 낮고, 40자 넘는 문장 줄이 하나도 없으면 0."""
+    lines = [ln.strip() for ln in text[pos:pos + 1200].split("\n")[1:11] if ln.strip()]
+    if not lines or max(map(len, lines)) < 40:
+        return 0.0
+    return sum(map(len, lines)) / len(lines)
 
 
 def _plain(text: str) -> str:
@@ -2338,7 +2340,7 @@ def _plain(text: str) -> str:
 def find_sections(text: str, keywords: list[str]) -> tuple[list[dict], list[str]]:
     """제목마다 본문이 가장 긴 곳 최대 2군데(메뉴처럼 짧은 줄만 이어지는 곳은 버림, 문서 순서로)를 SECTION_CHARS자씩.
     전체 SECTIONS_TOTAL자 상한. (섹션 목록, 못 찾은 제목)."""
-    text = re.sub(r"[ \t\xa0\u3000]+", " ", _plain(text))
+    text = re.sub(r"[ \t\xa0\u3000]+", " ", _plain(text).replace("\r", "\n"))
     out, missing, used = [], [], 0
     for kw in keywords:
         hits = [m for m in _keyword_re(kw).finditer(text) if _density(text, m.start()) >= MIN_SECTION_DENSITY]
