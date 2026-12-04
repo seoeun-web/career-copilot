@@ -7,7 +7,7 @@ application/json reply to the agent twice). One call —
 own (up to 8 pages, 40 seconds), scores every page it reads, and returns
 the single best page's exam-schedule events. The same rules apply to every
 site; nothing is site-specific except two small data tables
-(`DEFAULT_EXAM_NAMES`, `EXAM_ALIASES`). Registered in Dify as a custom
+(`DEFAULT_EXAM_NAMES`, `EXAM_ALIASES`) and the Q-Net 공지사항 reader below. Registered in Dify as a custom
 tool (`openapi.yaml`).
 
 Files: `server.py` (HTTP server, page parser, explorer), `dates.py` (date
@@ -237,6 +237,21 @@ and runnable, not on a real schedule HWP (none was found on the test sites).
 short lines (a menu) is dropped. HTML is read static first, then rendered headless when a heading is missing
 (e.g. Q-net 종목 상세 loads its body by script); escaped HTML in the text is stripped. Same site only, https and
 private-IP checks as always; nothing is saved. Self-check: `python3 tests/test_sections.py`.
+
+## Q-Net 공지사항 (`man004.do`)
+
+The one site-specific reader, checked before exploring: a `q-net.or.kr/man004.do` URL with
+`id=man00401` (list) or `id=man00402` (detail), any `gSite`/`gId` (gId = 전문자격 seriesCd, 66 청소년지도사).
+The list rows only arrive by XHR and a notice opens only by POST, so links can't reach either.
+- List (`man00401`, or `man00402` without `ARTL_SEQ`): GET `id=man00401s01&…&page=N` →
+  `notices: [{title, date (최종수정일, YYYY-MM-DD), dept, pinned, url}]`. `url` is the man00402 URL with
+  `&ARTL_SEQ=<n>` appended — pass it back to fetch_page.
+- Detail (`man00402` + `ARTL_SEQ`): POSTs `BOARD_ID=Q001&ARTL_SEQ=<n>…` →
+  `notice: {title, date, text (≤8000 chars), truncated, attachments: [{name, url}]}`. An attachment `url`
+  (GET `man00402s01`) reads as a document through fetch_page (or `sections`).
+
+`method: "qnet_notice"`; nothing is saved (no 보관함, 학습 경로, exam_status). A failed read is
+`읽을 수 없음`. Self-check: `python3 tests/test_qnet_notice.py`.
 
 ## Learned routes (학습 경로)
 

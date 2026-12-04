@@ -120,6 +120,26 @@ paths:
                     type: array
                     items: { type: string }
                     description: sections 중 본문에서 찾지 못한 제목.
+                  notices:
+                    type: array
+                    description: >-
+                      Q-Net 공지사항 목록 주소(man004.do id=man00401, 또는 ARTL_SEQ 없는
+                      man00402)를 넣었을 때만. [{title, date(최종수정일), dept, pinned, url}].
+                      공지 본문은 그 url을 그대로 fetch_page에 넘겨 읽는다.
+                    items:
+                      type: object
+                      properties:
+                        title: { type: string }
+                        date: { type: string }
+                        dept: { type: string }
+                        pinned: { type: boolean }
+                        url: { type: string }
+                  notice:
+                    type: object
+                    description: >-
+                      Q-Net 공지 상세(notices[].url)를 넣었을 때만. {title, date, text,
+                      truncated, attachments:[{name, url}]}. 첨부 PDF·HWP는 attachments[].url을
+                      fetch_page로 읽는다(제목별 본문은 sections).
                   상태:
                     type: string
                     enum: ["읽음", "로그인 필요", "읽을 수 없음"]

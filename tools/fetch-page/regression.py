@@ -93,6 +93,10 @@ def judge(result: dict, expect: dict, today: str) -> tuple[bool, str]:
     if expect.get("registration_period"):
         if not any("registration" in label_kind(ev.get("label")) and ev.get("start") != ev.get("end") for ev in events):
             reasons.append("접수 기간 없음")
+    if expect.get("notices"):  # Q-Net 공지사항: titles with a detail URL to pass back to fetch_page
+        notices = result.get("notices") or []
+        if not notices or not all(n.get("title") and n.get("url") for n in notices):
+            reasons.append("공지 목록 없음")
     if expect.get("registration"):
         if not any("registration" in label_kind(ev.get("label")) for ev in events):
             reasons.append("접수 label 없음")
