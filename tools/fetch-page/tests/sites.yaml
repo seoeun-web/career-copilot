@@ -14,6 +14,7 @@
 #                  last_round) or an upcoming exam-day event
 #   unavailable:   the site currently has nothing readable; passes only if
 #                  fetch-page says 읽을 수 없음 instead of returning dates
+#   notices:       a notice board (Q-Net man004.do): notices[] with title + url
 # A site whose real schedule genuinely has no upcoming date (e.g. next
 # year not announced yet) should set upcoming_exam: false with a note.
 
@@ -91,3 +92,7 @@ sites:
     # 2026-11-04: the 26회 (2026-10-10) was the year's last round; 2027
     # isn't announced yet.
     expect: {upcoming_or_unannounced: true, registration: true}
+  - name: 큐넷 공지사항 (청소년지도사)
+    # man00402 without ARTL_SEQ is the list; rows only come by XHR (man00401s01).
+    url: https://www.q-net.or.kr/man004.do?id=man00402&gSite=L&gId=66
+    expect: {notices: true}

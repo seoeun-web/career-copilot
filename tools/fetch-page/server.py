@@ -1525,6 +1525,7 @@ def _polite_wait(url: str) -> None:
 
 def _fetch_plain_bytes(
     url: str, http_method: str = "GET", allowed_override: set[str] | None = None, max_bytes: int = MAX_RESPONSE_BYTES,
+    data: bytes | None = None,
 ) -> bytes | None:
     """A single plain HTTP request, no cookies, no redirect following —
     used to verify a headless find is replayable before learning it, and to
@@ -1533,7 +1534,7 @@ def _fetch_plain_bytes(
     if validate_url_or_reason(url, allowed_override) is not None:
         return None
     _polite_wait(url)
-    req = urllib.request.Request(url, headers=REQUEST_HEADERS, method=http_method)
+    req = urllib.request.Request(url, data=data, headers=REQUEST_HEADERS, method=http_method)
     try:
         with urllib.request.urlopen(req, timeout=_timeout()) as resp:
             body = resp.read(max_bytes + 1)
@@ -2421,6 +2422,109 @@ def read_sections(url: str, keywords: list) -> dict:
     return {**res, "method": method, "sections": secs, "missing": missing, "text_length": len(text)}
 
 
+# --- Q-Net 공지사항 (man004.do) ------------------------------------------------
+# The one site-specific reader: the notice rows only arrive by XHR
+# (getNoticeList → id=man00401s01) and a notice opens only by POST
+# (goNext → man00402 + ARTL_SEQ), so exploring links can't reach either.
+# A notice's address is returned as the man00402 URL with ARTL_SEQ in the
+# query; fetch_page turns that back into the POST.
+QNET_HOST_RE = re.compile(r"^(?:www\.)?q-net\.or\.kr$", re.IGNORECASE)
+QNET_ROW_RE = re.compile(r"<tr\b.*?</tr>", re.IGNORECASE | re.DOTALL)
+QNET_FILE_RE = re.compile(r"fileDownMan004\(\s*'([^']+)'\s*,\s*'([^']*)'\s*,\s*'(\d+)'\s*\)")
+QNET_TEXT_MAX = 8000
+
+
+def qnet_notice_query(url: str) -> dict | None:
+    """The query of a Q-Net 공지사항 list (man00401) or detail (man00402) URL, else None."""
+    parts = urllib.parse.urlsplit(url)
+    if not QNET_HOST_RE.match(parts.hostname or "") or parts.path != "/man004.do":
+        return None
+    q = dict(urllib.parse.parse_qsl(parts.query))
+    return q if q.get("id") in ("man00401", "man00402") else None
+
+
+def _strip_tags(fragment: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
+
+
+def _notice_text(fragment: str) -> str:
+    """Body HTML → lines. Inline tags go without a space: the editor splits words into spans ("2026</span><span>년")."""
+    t = re.sub(r"<!--.*?-->|<(style|script|title)\b.*?</\1>", "", fragment, flags=re.DOTALL | re.IGNORECASE)
+    t = re.sub(r"<br\s*/?>|</(?:p|tr|li|td|th|div|h\d)>", "\n", t, flags=re.IGNORECASE)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t))
+    return "\n".join(ln for ln in (" ".join(x.split()) for x in t.split("\n")) if ln)
+
+
+def parse_qnet_notice_list(fragment: str, detail_base: str) -> list[dict]:
+    """Rows of the man00401s01 fragment: [{title, date, dept, pinned, url}]."""
+    out = []
+    for row in QNET_ROW_RE.findall(fragment):
+        seq = re.search(r"goNext\(\s*'(\d+)'", row)
+        if not seq:
+            continue
+        title = re.search(r'title="([^"]+)"', row)
+        a = re.search(r"<a\b[^>]*>(.*?)</a>", row, re.DOTALL)
+        date_m = re.search(r'class="date">\s*([\d.]+)', row)
+        dept = re.search(r'class="tbodyWriter"[^>]*>(.*?)</td>', row, re.DOTALL)
+        out.append({
+            "title": html.unescape(title.group(1)).strip() if title else _strip_tags(a.group(1) if a else ""),
+            "date": date_m.group(1).strip(".").replace(".", "-") if date_m else "",
+            "dept": _strip_tags(dept.group(1)) if dept else "",
+            "pinned": "typeNoti" in row.split(">", 1)[0],
+            "url": f"{detail_base}&ARTL_SEQ={seq.group(1)}",
+        })
+    return out
+
+
+def parse_qnet_notice_view(page_html: str, file_base: str) -> dict | None:
+    """A man00402 detail page: {title, date, text, attachments:[{name, url}]}; None without a notice body."""
+    start = page_html.find('class="board_area"')
+    if start < 0:
+        return None
+    end = page_html.find('class="prevNnext"', start)
+    board = page_html[start:end if end > 0 else None]
+    title = re.search(r"<dt>.*?<p>(.*?)</p>", board, re.DOTALL)
+    date_m = re.search(r"최종수정일</em>\s*<em[^>]*>\s*([\d.]+)", board)
+    body = re.search(r'class="view_txt"[^>]*>(.*?)<div class="btnArea"', board, re.DOTALL)
+    text = _notice_text(body.group(1)) if body else ""
+    files = [{"name": name, "url": file_base + "&" + urllib.parse.urlencode(
+        {"filePath": path, "fileName": name, "fileSeq": seq, "href": "0"})}
+        for path, name, seq in QNET_FILE_RE.findall(board)]
+    return {"title": _strip_tags(title.group(1)) if title else "",
+            "date": date_m.group(1).strip(".").replace(".", "-") if date_m else "",
+            "text": text[:QNET_TEXT_MAX], "truncated": len(text) > QNET_TEXT_MAX, "attachments": files}
+
+
+def read_qnet_notice(url: str, q: dict, allowed_override: set[str] | None) -> dict:
+    parts = urllib.parse.urlsplit(url)
+    base = f"https://{parts.hostname}/man004.do?"
+    site = urllib.parse.urlencode({"gSite": q.get("gSite", "L"), "gId": q.get("gId", "")})
+    verified = is_verified_official(parts.hostname or "")
+    seq = q.get("ARTL_SEQ", "")
+    if q["id"] == "man00402" and seq.isdigit():
+        form = urllib.parse.urlencode({"page": q.get("page", "1"), "BOARD_ID": "Q001", "ARTL_SEQ": seq,
+                                       "schType": "A", "schText": "", "notiType": "10"}).encode()
+        body = _fetch_plain_bytes(f"{base}id=man00402&{site}", "POST", allowed_override, data=form)
+        file_base = f"{base}id=man00402s01&{site}&fileCode=R001&BOARD_ID=Q001&ARTL_SEQ={seq}"
+        view = parse_qnet_notice_view(body.decode("utf-8", errors="replace"), file_base) if body else None
+        if not view or not view["text"]:
+            return {**_result("읽을 수 없음", url, "Q-Net 공지 본문을 읽지 못했습니다", verified_official=verified),
+                    "method": "qnet_notice"}
+        msg = ("Q-Net 공지 본문입니다. 첨부파일(PDF·HWP) 내용은 attachments[].url을 fetch_page에 넘기면 "
+               "읽힙니다 (응시자격 등 제목별 본문은 sections 사용)") if view["attachments"] else ""
+        return {**_result("읽음", url, msg, verified_official=verified), "method": "qnet_notice", "notice": view}
+    page = q.get("page", "1") if q.get("page", "1").isdigit() else "1"
+    body = _fetch_plain_bytes(f"{base}id=man00401s01&{site}&page={page}&schText=&schType=A&notiType=10",
+                              "GET", allowed_override)
+    notices = parse_qnet_notice_list(body.decode("utf-8", errors="replace"), f"{base}id=man00402&{site}") if body else []
+    if not notices:
+        return {**_result("읽을 수 없음", url, "Q-Net 공지사항 목록을 읽지 못했습니다", verified_official=verified),
+                "method": "qnet_notice"}
+    return {**_result("읽음", url, "Q-Net 공지사항 목록입니다 (최신순, date는 최종수정일). 공지 본문·첨부파일은 "
+                      "notices[].url을 그대로 fetch_page에 넘기면 읽힙니다", verified_official=verified),
+            "method": "qnet_notice", "notices": notices}
+
+
 def fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
                search_rank: int | None = None, retry: bool = False) -> dict:
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
@@ -2539,6 +2643,8 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     pre = validate_url_or_reason(start_url, allowed_override)
     if pre:
         return _fail(pre)
+    if (qnet_q := qnet_notice_query(start_url)) is not None:
+        return read_qnet_notice(start_url, qnet_q, allowed_override)
 
     ex = _Explorer(start_url, url, exam_name, allowed, allowed_override, today, search_rank)
 

@@ -1,0 +1,232 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+<!-- https 아닐경우  -->
+
+
+
+
+
+
+
+
+<script type="text/javascript">
+<!--
+$(document).ready(function(){
+
+	// href="#"의 경우 top으로 이동하는 것 방지
+	$("a").click(function(){
+		if($(this).attr("href")=="#"){
+			return false;
+		}
+	});
+	// 웹접근성 추가 2025 03 31 
+	bbsList();
+});
+
+function bbsList(){
+	$(".BBSlist").each(function(){
+		var $this = $(this);
+		var removedElement = $this.find('caption');
+		if($(window).width() < 1041){	
+			removedElement.detach();
+		}
+	});
+}
+
+
+
+//-->
+</script>
+						<!-- 리스트(기본) -->
+                    <div class="bbs_list">
+                        <table class="BBSlist">
+                            <caption class="scHdn">번호,제목,담당부서,최종수정일자 항목 순으로 공지사항 안내표</caption><!-- 접근성 2차 수정 -->
+                            <colgroup><col><col><col style="width:20%"><col style="width:160px"></colgroup>
+                            <thead>
+                                <!-- 게시판 테이블 th 클래스명 (이외 기타 타입은 빈 class로 두고 colgroup으로 영역 조절 혹은 퍼블에서 개별 타입 지정) 
+                                    * 번호 : headNum
+                                    * 제목 : headTxt
+                                    * 분류 : headSort
+                                    * 첨부파일 : headFile
+                                    * 등록일(수정일 등 날짜 입력영역) : headDate
+                                    * 조회수 : headView
+                                    * 작성자 : typeWriter
+                                -->
+                                <tr>
+                                    <th scope="col" class="headNum">번호</th>
+                                    <th scope="col" class="headTxt">제목</th>
+                                    <th scope="col">담당부서</th>
+                                    <th scope="col">최종수정일자</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- 게시판 테이블 tbody 클래스명 (이외 타입은 빈 class로 유지 혹은 퍼블에서 개별 타입 지정)
+                                    * tr : 게시판 공지일 경우 : typeNotice
+                                        카테고리가 있을 경우 : typeSort
+                                    * td : 작성자, 담당부서 : tbodyWriter
+                                        첨부파일 : tbodyFile
+                                        분류(카테고리) : tbodySort
+                                        날짜 : tbodyDate
+                                        조회수 : tbodyView
+                                -->
+
+
+									<tr class="typeNoti">
+										<td><span class="markNotice">공지</span></td>
+
+										<td class="txtL wB" title="국가자격검정 인정신분증 범위 조정 안내(적용시작 2026.10.27.~)">
+											<a href="#" onclick="goNext('5259124', '1')">
+
+												<span style="color: #ff0000">
+
+													국가자격검정 인정신분증 범위 조정 안내(적용시작 2026.10.27.~)
+
+												</span>
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >능력평가국 능력..</td>
+										<td class="tbodyDate"><span class="date">2026.10.28</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">2</td>
+
+										<td class="txtL " title="2027년도 국가전문자격시험 시행일정 사전공고">
+											<a href="#" onclick="goNext('5282729', '1')">
+
+													2027년도 국가전문자격시험 시행일정 사전공고
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >전문자격국 전문..</td>
+										<td class="tbodyDate"><span class="date">2026.11.25</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">3</td>
+
+										<td class="txtL " title="2026년도 제34회 청소년지도사 서류심사 결과 및 1차시험 합격자 공고">
+											<a href="#" onclick="goNext('5281525', '1')">
+
+													2026년도 제34회 청소년지도사 서류심사 결과 및 1차시험 합격자 공고
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >전문자격국 전문..</td>
+										<td class="tbodyDate"><span class="date">2026.11.04</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">4</td>
+
+										<td class="txtL " title="2026년 상반기(1~7월) 국가전문자격 공정·투명 노력 공시">
+											<a href="#" onclick="goNext('5276324', '1')">
+
+													2026년 상반기(1~7월) 국가전문자격 공정·투명 노력 공시
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >전문자격국 전문..</td>
+										<td class="tbodyDate"><span class="date">2026.09.11</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">5</td>
+
+										<td class="txtL " title="2027년도 청소년지도사 2급 자격검정 제도 변경 안내">
+											<a href="#" onclick="goNext('5265924', '1')">
+
+													2027년도 청소년지도사 2급 자격검정 제도 변경 안내
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >전문자격국 전문..</td>
+										<td class="tbodyDate"><span class="date">2026.06.11</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">6</td>
+
+										<td class="txtL " title="국가자격 ARS 합격자 발표 서비스 종료 안내">
+											<a href="#" onclick="goNext('5257325', '1')">
+
+													국가자격 ARS 합격자 발표 서비스 종료 안내
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >능력평가국 능력..</td>
+										<td class="tbodyDate"><span class="date">2026.06.04</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">7</td>
+
+										<td class="txtL " title="2026년도 제34회 청소년지도사 자격시험 시행계획 공고">
+											<a href="#" onclick="goNext('5263726', '1')">
+
+													2026년도 제34회 청소년지도사 자격시험 시행계획 공고
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >전문자격국 전문..</td>
+										<td class="tbodyDate"><span class="date">2026.05.22</span></td>
+									</tr>
+
+
+									<tr>
+										<td class="tbodyView">8</td>
+
+										<td class="txtL wB" title="「청소년기본법 시행령 및 시행규칙 일부개정령안」 공포 알림">
+											<a href="#" onclick="goNext('5212766', '1')">
+
+													「청소년기본법 시행령 및 시행규칙 일부개정령안」 공포 알림
+
+
+										</a>
+										</td>
+										<td class="tbodyWriter" >전문자격국 전문..</td>
+										<td class="tbodyDate"><span class="date">2024.01.04</span></td>
+									</tr>
+
+								</tbody>
+							</table>
+						</div>
+						  <!-- //리스트(기본) -->
+											<div class="numberPagination ">
+						<ul class="paging">
+							<li><button type="button" class="on" title="현재 페이지">1</button></li>
+						</ul>
+					</div>
