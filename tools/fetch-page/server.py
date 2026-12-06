@@ -1783,6 +1783,46 @@ WIDGET_MAX_LINKS = 2
 WIDGET_MIN_REMAINING_S = 8
 
 
+# A: 게시판 글 하나(공지·상세 글)를 열면 그 글이 답이다. 같은 사이트의 다른 페이지 탐색은 건너뛴다.
+BOARD_POST_PATH_RE = re.compile(r"/(?:brd|board|bbs|notice|news|article)s?/(?:.*/)?(?:view|detail|read)[^/]*$", re.IGNORECASE)
+BOARD_POST_ID_KEYS = {"seq", "idx", "no", "id", "articleno", "nttid", "bbsidx", "bno", "wr_id", "num"}
+BOARD_POST_NEXT_ACTION = "이 글에는 일정이 없어요. 다른 회차 일정이 필요하면 공고 목록을 여세요"
+BOARD_POST_NEXT_ACTION_EVENTS = "이 글에서 찾은 일정만 돌려줘요. 다른 회차 일정이 필요하면 공고 목록을 여세요"
+
+# E: 시험 일정과 관계없는 경로는 탐색 후보에서 뺀다. 정해진 낱말과 경로 조각이 통째로 같을 때만.
+UNRELATED_PATH_WORDS = frozenset({
+    "pricing", "savingsplans", "billing", "payment", "payments", "checkout",
+    "cart", "basket", "console", "login", "signin", "logout", "signout", "signup", "mypage",
+})
+UNRELATED_HOST_PREFIXES = ("console.", "signin.", "login.", "billing.", "checkout.")
+# F: 탐색 시간 한도에 닿아 멈췄을 때 결과에 붙이는 말
+EXPLORE_STOPPED_NOTE = "탐색 시간 한도에 닿아 같은 사이트 페이지 일부만 확인했습니다"
+
+
+def is_board_post(url: str) -> bool:
+    p = urllib.parse.urlsplit(url)
+    return bool(BOARD_POST_PATH_RE.search(p.path)) and any(
+        k.lower() in BOARD_POST_ID_KEYS for k, _ in urllib.parse.parse_qsl(p.query))
+
+
+def is_unrelated_link(url: str) -> bool:
+    p = urllib.parse.urlsplit(url)
+    host = (p.hostname or "").lower()
+    if host.startswith(UNRELATED_HOST_PREFIXES):
+        return True
+    return any(t in UNRELATED_PATH_WORDS for t in re.split(r"[/._\-]+", p.path.lower()))
+
+
+def dedup_query(url: str) -> str:
+    """seq=104&seq=104 처럼 똑같은 이름=값이 겹친 주소를 하나로."""
+    p = urllib.parse.urlsplit(url)
+    pairs = urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+    seen = list(dict.fromkeys(pairs))
+    if len(seen) == len(pairs):
+        return url
+    return urllib.parse.urlunsplit(p._replace(query=urllib.parse.urlencode(seen, safe="%")))
+
+
 def is_widget_path(url: str) -> bool:
     return bool(WIDGET_PATH_RE.search(urllib.parse.urlsplit(url).path))
 
@@ -1828,6 +1868,8 @@ class _Explorer:
         # read failure — the route must not be overwritten because of it),
         # or "stale" (read fine, nothing usable — already deleted).
         self.learned_state: str | None = None
+        self.skipped: str | None = None   # A: "board_post" when exploration was skipped
+        self.stopped: str | None = None   # F: "time" when the budget ran out before a complete page
 
     # -- helpers --
     def is_official(self, host: str) -> bool:
@@ -1885,9 +1927,10 @@ class _Explorer:
         """A frame/iframe is the page's real content (e.g. a frameset
         main page) — a solid candidate on its own."""
         for src in getattr(page, "frames", [])[:5]:
-            u = normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(urllib.parse.urljoin(base, src))[0]))
+            u = dedup_query(normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(urllib.parse.urljoin(base, src))[0])))
             parsed = urllib.parse.urlsplit(u)
-            if parsed.scheme == "https" and is_domain_allowed(parsed.hostname or "", self.allowed) and u not in self.candidates:
+            if parsed.scheme == "https" and is_domain_allowed(parsed.hostname or "", self.allowed) and u not in self.candidates \
+                    and not is_unrelated_link(u):
                 self.candidates[u] = {"score": 6, "text": "", "doc": False}
 
     def add_links(self, raw_links: list[dict], base: str) -> None:
@@ -1896,9 +1939,9 @@ class _Explorer:
             text = re.sub(r"\s+", " ", link.get("text") or "").strip()
             if not href or href.startswith("#") or href.lower().startswith(("javascript:", "mailto:", "tel:")):
                 continue
-            u = normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(urllib.parse.urljoin(base, href))[0]))
+            u = dedup_query(normalize_url(strip_ephemeral_params(urllib.parse.urldefrag(urllib.parse.urljoin(base, href))[0])))
             parsed = urllib.parse.urlsplit(u)
-            if parsed.scheme != "https" or not is_domain_allowed(parsed.hostname or "", self.allowed):
+            if parsed.scheme != "https" or not is_domain_allowed(parsed.hostname or "", self.allowed) or is_unrelated_link(u):
                 continue
             sc = score_link(text, u, self.tokens)
             if sc <= 0:
@@ -1972,7 +2015,11 @@ class _Explorer:
                 self.pages.append(rec)
             return rec
 
-        hard, page, final_url, redirected, reason = _fetch_static(url, self.original_url, self.allowed_override)
+        ov = frozenset(self.allowed_override) if self.allowed_override is not None else None
+        hard, page, final_url, redirected, reason = _page_memo(
+            ("static", url, self.original_url, ov),
+            lambda: _fetch_static(url, self.original_url, self.allowed_override),
+            lambda v: v[0] is None and v[1] is not None)
         if hard is not None:
             return {"hard_terminal": hard}
         self.visited_urls.add(final_url)
@@ -2010,10 +2057,13 @@ class _Explorer:
         link_page, link_base = page, final_url
         login_wall = bool(page and page.login_wall)
         if need_headless:
-            hl = _headless.render_and_sniff(
-                url if gated else final_url, self.allowed,
-                timeout_s=int(max(5, min(HEADLESS_TIMEOUT_S, self.remaining() - 3))), retry_gate=gated,
-            )
+            target = url if gated else final_url
+            hl = _page_memo(
+                ("render", target, frozenset(self.allowed), gated),
+                lambda: _headless.render_and_sniff(
+                    target, self.allowed,
+                    timeout_s=int(max(5, min(HEADLESS_TIMEOUT_S, self.remaining() - 3))), retry_gate=gated),
+                lambda v: v is not None)
             if hl is not None:
                 hpage = parse_page(hl.html) if hl.html else None
                 login_wall = login_wall or bool(hpage and hpage.login_wall)
@@ -2124,7 +2174,15 @@ class _Explorer:
         first = self.visit(self.start_url)
         if first is not None and "hard_terminal" in first:
             return first["hard_terminal"]
-        while len(self.pages) < MAX_PAGES + WIDGET_MAX_LINKS and self.remaining() > 5:
+        if (first is not None and not self.done() and is_board_post(self.start_url)
+                and first.get("page") is not None and not first.get("reason")):
+            self.skipped = "board_post"
+            return None
+        while True:
+            if not (len(self.pages) < MAX_PAGES + WIDGET_MAX_LINKS and self.remaining() > 5):
+                if self.remaining() <= 5 and not self.done():
+                    self.stopped = "time"
+                break
             if self.done() and self.widget_pending():
                 if self.follow_widget((first or {}).get("link_base") or self.start_url):
                     continue
@@ -2144,8 +2202,8 @@ class _Explorer:
                 self.clicked = True
                 base = (first or {}).get("link_base") or self.start_url
                 for c in _headless.click_discover(base, self.allowed, timeout_s=int(min(30, self.remaining() - 3))):
-                    u = normalize_url(strip_ephemeral_params(c["url"]))
-                    if u not in self.visited_urls:
+                    u = dedup_query(normalize_url(strip_ephemeral_params(c["url"])))
+                    if u not in self.visited_urls and not is_unrelated_link(u):
                         self.candidates[u] = {"score": 8, "text": c["text"], "doc": False}
                 continue
             if nxt is None:
@@ -2294,6 +2352,32 @@ def dedup_response_events(events: list[dict]) -> list[dict]:
 RESPONSE_CACHE_S = 600
 _response_cache: dict[tuple, tuple[float, dict]] = {}
 _response_cache_lock = threading.Lock()
+
+
+# D: 같은 주소를 시험명만 바꿔 다시 물어도 내려받기·렌더링은 다시 하지 않는다.
+# 원본(정적 HTML 파싱 결과·렌더링 결과)만 기억하고, 시험명 판단·공식 판정·날짜 추출은 매번 다시 한다.
+# shortcut: in-process dict, per worker — same limit as _response_cache above.
+PAGE_CACHE_S = 600
+_page_cache: dict[tuple, tuple[float, object]] = {}
+_page_cache_lock = threading.Lock()
+_page_cache_off = threading.local()  # retry=True (실패 사례 재확인)은 늘 새로 받는다
+
+
+def _page_memo(key: tuple, fetch, keep):
+    if getattr(_page_cache_off, "on", False):
+        return fetch()
+    now = time.monotonic()
+    with _page_cache_lock:
+        hit = _page_cache.get(key)
+    if hit is not None and now - hit[0] <= PAGE_CACHE_S:
+        return hit[1]
+    value = fetch()
+    if keep(value):
+        with _page_cache_lock:
+            for k in [k for k, (t, _) in _page_cache.items() if now - t > PAGE_CACHE_S]:
+                del _page_cache[k]
+            _page_cache[key] = (now, value)
+    return value
 
 
 def _cache_key(url: str, exam_name, source_type) -> tuple:
@@ -2689,6 +2773,7 @@ def fetch_page(url, source_type: str | None = None, exam_name: str | None = None
     if not retry and (hit := _cached_response(url, exam_name, source_type)) is not None:
         return hit
     _call_approved.domains = _approved_domains()
+    _page_cache_off.on = retry
     try:
         result = _fetch_page(url, source_type, exam_name, search_rank)
         _record_outcome(url, exam_name, result, retry)
@@ -2697,6 +2782,7 @@ def fetch_page(url, source_type: str | None = None, exam_name: str | None = None
     finally:
         _call_deadline.at = None
         _call_approved.domains = None
+        _page_cache_off.on = False
 
 
 def _track_candidate_success(ex: "_Explorer", final_host: str, exam_name: str | None, events: list[dict]) -> None:
@@ -2824,6 +2910,16 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         except Exception:
             logger.exception("시험 complete 상태 저장 실패")
 
+    def explore_notes(result: dict) -> dict:
+        if getattr(ex, "skipped", None):
+            result["explore_skipped"] = ex.skipped
+            note = BOARD_POST_NEXT_ACTION_EVENTS if any(p.get("events") for p in ex.pages) else BOARD_POST_NEXT_ACTION
+            result["next_action"] = note + (f" / {result['next_action']}" if result.get("next_action") else "")
+        if getattr(ex, "stopped", None):
+            result["explore_stopped"] = ex.stopped
+            result["message"] = f"{result['message']} ({EXPLORE_STOPPED_NOTE})" if result.get("message") else EXPLORE_STOPPED_NOTE
+        return result
+
     def visited_list() -> list[dict]:
         return [{"url": p.get("final_url") or p["url"], "score": p.get("score", 0)} for p in ex.pages[:MAX_PAGES + 2]]
 
@@ -2844,7 +2940,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         result["complete"] = False
         result["visited"] = visited
         record_status(False, start_rec.get("final_url") or start_url)
-        return add_official(result)
+        return explore_notes(add_official(result))
 
     best = ex.prefer_schedule_page(best)
     final_url = best["final_url"]
@@ -2871,7 +2967,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     last_round = _last_round(events, today) if best["exam_matched"] and not complete else None
     notice_url, next_events = None, []
     if last_round:
-        for u in ex.notice_links():
+        for u in ([] if getattr(ex, "skipped", None) else ex.notice_links()):
             if ex.remaining() <= 5:
                 break
             notice_url = notice_url or u
@@ -2935,7 +3031,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         result["message"] = "지난 회차 일정과 함께, 공지 게시판에서 찾은 다음 회차 일정을 반환합니다"
     elif not complete:
         result["message"] = "다가오는 시험일과 접수 일정이 함께 있는 페이지를 찾지 못해, 찾은 것 중 가장 나은 결과를 반환합니다"
-    return result
+    return explore_notes(result)
 
 
 # --- HTTP server --------------------------------------------------------

@@ -40,6 +40,7 @@ URL = "https://exam.example.or.kr/"
 
 
 def visit_with(headless_html):
+    server._page_cache.clear()  # 같은 주소를 다른 렌더링 결과로 다시 재므로 원본 캐시를 비운다
     server._fetch_static = lambda url, orig, ov: (None, server.parse_page(shell), url, False, "자바스크립트 렌더링")
     server._fetch_plain_bytes = lambda *a, **k: None
     server.HEADLESS_AVAILABLE = True
