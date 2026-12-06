@@ -18,6 +18,10 @@ DEFAULT_ALLOW: list[str] = [
     "aws.amazon.com", "cloud.google.com", "learn.microsoft.com", "pmi.org", "cfainstitute.org", "ets.org",
     "ielts.org", "ielts.idp.com", "ieltskorea.org",  # IDP 아이엘츠 한국: ielts.idp.com/korea → ieltskorea.org
     "comptia.org", "isc2.org", "isaca.org",
+    # 제외 목록(MANUAL_EXCLUDE)에 든 회사·신문사의 시험 전용 사이트 (2026-12-06 사용자 확인, WHOIS·사이트 하단 정보)
+    "exam.mk.co.kr", "mktest.mk.co.kr",  # 매경TEST (mk.co.kr 전체는 제외)
+    "tesat.or.kr",                       # TESAT, 등록인 (주)한국경제신문
+    "aice.study",                        # AICE, 등록 기관 KT Corporation
 ]
 GOV_DOMAINS = ("go.kr", "korea.kr", "gov.kr")
 UNOFFICIAL_NOTE = "비공식 출처: 시험 날짜·접수 기간·합격 발표일·시험장의 근거로 쓰지 말 것"
