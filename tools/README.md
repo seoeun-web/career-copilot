@@ -38,7 +38,7 @@ see its README) —
 
 ## 공유 모듈 설치 (한 번만)
 
-`notion_client.py`와 `schedule_cache_store.py`는 `pyproject.toml`로 묶여 있어서, 각 도구가 `sys.path`를 고치지 않고 바로 import한다. 쓰는 인터프리터마다 한 번 설치한다:
+`notion_client.py`, `schedule_cache_store.py`, `official_domains.py`는 `pyproject.toml`로 묶여 있어서, 각 도구가 `sys.path`를 고치지 않고 바로 import한다. 쓰는 인터프리터마다 한 번 설치한다:
 
 ```bash
 cd ~/career-copilot/tools

@@ -309,8 +309,15 @@ exam (or no exam_name was given), every labeled event is upserted into
 the allowlist; any other start site stays on itself. `"user"`/`"search"`
 always stay on the same site as `url` (Korean-suffix-aware
 `derive_base_domain`), with every other guard unchanged.
-`verified_official`: `true` (allowlisted incl. approved 공식 후보, or
-`.go.kr`), `"likely"`, or `false`. Requests send
+`verified_official` / `official` (tool response): `true` only for a
+government domain (`.go.kr`, `korea.kr`, `gov.kr`) or the official list
+(`../official_domains.py` start list + `ALLOWED_DOMAINS` + approved 공식 후보).
+"likely" is still used inside for exploration and 학습 경로, but the HTTP
+response is decided by the list only (`official_gate`): when `false`, the
+response carries `official_note` and its `events`/`rounds` are emptied
+(`events_removed`), logged to `../data/unofficial_dates.jsonl` for the weekly
+check. Sections mode: a keyword with no heading match returns up to 3
+sentence lines containing it (`match: "문단"`). Requests send
 `Accept-Language: ko-KR` (headless: `locale="ko-KR"`) so bilingual sites
 serve their Korean labels.
 

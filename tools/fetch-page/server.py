@@ -45,7 +45,12 @@ import tables as _tables  # noqa: E402
 # Domains this tool is allowed to fetch from. Empty by default — add real
 # hostnames here, or extend at runtime via the ALLOWED_DOMAINS env var
 # (comma-separated). A subdomain of an allowed domain is allowed too.
-DEFAULT_ALLOW: list[str] = []
+import official_domains as _od  # noqa: E402  ../official_domains.py: naver_search와 같은 공식 기준
+
+DEFAULT_ALLOW = _od.DEFAULT_ALLOW
+GOV_DOMAINS = _od.GOV_DOMAINS
+UNOFFICIAL_NOTE = _od.UNOFFICIAL_NOTE
+UNOFFICIAL_LOG = os.path.join(os.path.dirname(cache_store.DB_PATH), "unofficial_dates.jsonl")
 
 USER_AGENT = "fetch-page-tool/1.0"
 # Korean exam sites with an English version pick it by Accept-Language;
@@ -1148,12 +1153,7 @@ def _approved_domains() -> set[str]:
 
 
 def get_allowed_domains() -> set[str]:
-    allowed = {d.lower() for d in DEFAULT_ALLOW}
-    for d in os.environ.get("ALLOWED_DOMAINS", "").split(","):
-        d = d.strip().lower()
-        if d:
-            allowed.add(d)
-    return allowed | _approved_domains()
+    return _od.allowed_domains(_approved_domains())
 
 
 def is_domain_allowed(hostname: str, allowed: set[str]) -> bool:
@@ -1191,9 +1191,34 @@ def default_exam_name(hostname: str) -> str:
 
 def is_verified_official(hostname: str) -> bool:
     hostname = (hostname or "").lower()
-    if hostname == "go.kr" or hostname.endswith(".go.kr"):
-        return True
-    return is_domain_allowed(hostname, get_allowed_domains())
+    return _od.host_in(hostname, GOV_DOMAINS) or is_domain_allowed(hostname, get_allowed_domains())
+
+
+def official_gate(result: dict) -> dict:
+    """도구 응답 출구에서 공식 여부를 목록 기준으로만 정한다 (페이지 내용 점수 likely는 쓰지 않는다).
+    비공식이면 날짜(events·rounds 등)를 비우고 이유를 적고, 주간 점검이 볼 수 있게 로그에 남긴다."""
+    if not isinstance(result, dict) or result.get("success") is False:
+        return result
+    url = result.get("final_url") or result.get("source") or ""
+    official = is_verified_official(urllib.parse.urlsplit(url).hostname or "")
+    result["verified_official"] = result["official"] = official
+    if official:
+        return result
+    result["official_note"] = UNOFFICIAL_NOTE
+    dated = result.get("events") or result.get("rounds") or result.get("last_round")
+    if dated:
+        n = result.get("total_events") or len(result.get("events") or [])
+        for k in ("rounds", "rounds_truncated", "total_rounds", "last_round", "truncated"):
+            result.pop(k, None)
+        result["events"], result["total_events"] = [], 0
+        result["events_removed"] = f"비공식 출처라 날짜 {n}건을 비웠습니다. 주관 기관·정부 누리집에서 다시 찾으세요"
+        try:
+            with open(UNOFFICIAL_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": datetime.now(KST).isoformat(timespec="seconds"), "url": url,
+                                    "host": urllib.parse.urlsplit(url).hostname, "removed": n}, ensure_ascii=False) + "\n")
+        except OSError:
+            logger.exception("비공식 날짜 로그 기록 실패")
+    return result
 
 
 def unsafe_host_reason(hostname: str) -> str | None:
@@ -2375,6 +2400,22 @@ def find_sections(text: str, keywords: list[str]) -> tuple[list[dict], list[str]
     return out, missing
 
 
+PARAGRAPH_MIN, PARAGRAPH_MAX, PARAGRAPHS_PER_KEYWORD = 30, 600, 3
+
+
+def find_paragraphs(text: str, keywords: list[str]) -> tuple[list[dict], list[str]]:
+    """제목으로 못 찾은 낱말: 그 낱말이 든 문장 줄(PARAGRAPH_MIN자 이상, 메뉴 줄은 제외)을 낱말마다 최대 3개 돌려준다."""
+    lines = [ln.strip() for ln in re.sub(r"[ \t\xa0\u3000]+", " ", _plain(text).replace("\r", "\n")).split("\n")]
+    out, missing = [], []
+    for kw in keywords:
+        pat = _keyword_re(kw)
+        hits = list(dict.fromkeys(ln for ln in lines if len(ln) >= PARAGRAPH_MIN and pat.search(ln)))[:PARAGRAPHS_PER_KEYWORD]
+        if not hits:
+            missing.append(kw)
+        out += [{"keyword": kw, "match": "문단", "text": h[:PARAGRAPH_MAX], "truncated": len(h) > PARAGRAPH_MAX} for h in hits]
+    return out, missing
+
+
 def read_sections(url: str, keywords: list) -> dict:
     """url 한 페이지에서 keywords 제목의 본문. HTML은 정적 → (제목이 없거나 너무 짧으면) 헤드리스 순."""
     # 모델이 [{"title": "변경", "keywords": [...]}] 처럼 객체로 보내기도 한다 → 제목(title, 없으면 keyword·name)만 쓴다
@@ -2420,6 +2461,9 @@ def read_sections(url: str, keywords: list) -> dict:
         why = "이미지로만 된 문서라 글자를 읽을 수 없습니다" if image_only else "본문 글자를 읽지 못했습니다"
         return {**_result("읽을 수 없음", final, why), "method": method, "sections": [], "missing": kws}
     secs, missing = find_sections(text, kws)
+    if missing:  # 제목이 없는 문서(보도자료 등): 그 낱말이 든 문단을 대신 돌려준다
+        paras, missing = find_paragraphs(text, missing)
+        secs += paras
     msg = "" if secs and not missing else (f"본문에서 찾지 못한 제목: {', '.join(missing)}. 제목을 다른 말로 바꿔 다시 부르거나, "
                                             "그 내용이 없는 문서일 수 있다고 안내하세요" if missing else "")
     res = _result("읽음" if secs else "읽을 수 없음", final, msg, verified_official=is_verified_official(host))
@@ -2840,11 +2884,11 @@ class FetchHandler(BaseHTTPRequestHandler):
         logger.info("fetch request received")
         if data.get("sections"):  # 본문 섹션 모드: 일정 추출 대신 제목별 본문
             secs = data.get("sections")  # 배열이 정석이지만 모델이 '응시자격, 서류심사' 문자열로 보내도 받는다
-            self._send_json(200, read_sections(data.get("url"), secs if isinstance(secs, list) else re.split(r"[,，、]", str(secs))))
+            self._send_json(200, official_gate(read_sections(data.get("url"), secs if isinstance(secs, list) else re.split(r"[,，、]", str(secs)))))
             return
         self._send_json(
-            200, fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
-                            search_rank=data.get("search_rank"), retry=data.get("retry") is True)
+            200, official_gate(fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
+                                          search_rank=data.get("search_rank"), retry=data.get("retry") is True))
         )
 
     def log_message(self, fmt: str, *args) -> None:

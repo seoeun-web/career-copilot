@@ -86,3 +86,26 @@ secs, missing = server.find_sections(many, ["응시자격", "서류심사", "검
 assert not missing and {s["keyword"] for s in secs} == {"응시자격", "서류심사", "검정과목", "응시수수료", "일정"}, missing
 assert min(len(s["text"]) for s in secs) >= 200 and sum(len(s["text"]) for s in secs) <= server.SECTIONS_TOTAL
 print("ok")
+
+# 제목이 없는 보도자료: 제목으로 못 찾으면 그 낱말이 든 문장 줄을 돌려준다 (메뉴 줄은 제외)
+PRESS = MENU + "\n□ 제66회 간호사 국가시험은 전체 26,291명의 응시자 중 25,092명이 합격하여 95.4%의 합격률을 기록했다.\n합격률\n"
+assert server.find_sections(PRESS, ["합격률"])[1] == ["합격률"]
+paras, still = server.find_paragraphs(PRESS, ["합격률", "응시자격", "검정과목"])
+assert [p["keyword"] for p in paras] == ["합격률"] and "95.4%" in paras[0]["text"] and paras[0]["match"] == "문단", paras
+assert still == ["응시자격", "검정과목"], still  # 메뉴의 짧은 '응시자격' 줄은 문단이 아님
+
+# 공식 판정: 목록·정부 도메인만 공식, 비공식이면 날짜를 비우고 이유를 남긴다
+assert server.is_verified_official("www.kuksiwon.or.kr") and server.is_verified_official("www.korea.kr")
+assert server.is_verified_official("www.gov.kr") and server.is_verified_official("www.moel.go.kr")
+assert not server.is_verified_official("www.ajoumc.or.kr") and not server.is_verified_official("notkorea.kr")
+server.UNOFFICIAL_LOG = os.path.join(tempfile.mkdtemp(prefix="fp-unoff-"), "u.jsonl")
+ev = [{"start": "2026-09-01", "end": "2026-09-01", "text": "2026. 9. 1."}]
+r = server.official_gate({"success": True, "source": "https://www.ajoumc.or.kr/x", "events": list(ev), "total_events": 1,
+                          "verified_official": "likely", "rounds": [{"name": "1회"}]})
+assert r["official"] is False and r["verified_official"] is False and r["events"] == [] and "rounds" not in r, r
+assert "비공식 출처" in r["official_note"] and "1건" in r["events_removed"], r
+assert '"removed": 1' in open(server.UNOFFICIAL_LOG).read()
+r = server.official_gate({"success": True, "source": "https://www.kuksiwon.or.kr/x", "events": list(ev), "total_events": 1})
+assert r["official"] is True and r["events"] == ev and "official_note" not in r, r
+assert server.official_gate({"success": False, "message": "x"}) == {"success": False, "message": "x"}
+print("sections OK")

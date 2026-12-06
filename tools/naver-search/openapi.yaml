@@ -138,6 +138,7 @@ paths:
                         링크: { type: string }
                         요약: { type: string, description: "Cleaned description, capped at 80 chars (ends in … if cut)." }
                         도메인: { type: string }
+                        공식: { type: boolean, description: "시험 주관 기관·정부 도메인이면 true (official_domains.py 기준)" }
                         작성일: { type: string, description: "blog only, YYYY-MM-DD" }
                         발행일: { type: string, description: "news only, YYYY-MM-DD" }
                         언론사링크: { type: string, description: "news only" }

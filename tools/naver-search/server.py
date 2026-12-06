@@ -28,6 +28,8 @@ from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
+import official_domains as _od  # ../official_domains.py: fetch_page와 같은 공식 기준
+
 NAVER_API_BASE = "https://naverapihub.apigw.ntruss.com/search/v1"
 KIND_ENDPOINTS = {"web": "webkr", "blog": "blog", "news": "news"}
 DEFAULT_DISPLAY = 10
@@ -96,6 +98,20 @@ def truncate_summary(s: str) -> str:
     if len(s) <= SUMMARY_MAX_CHARS:
         return s
     return s[:SUMMARY_MAX_CHARS].rstrip() + "…"
+
+
+def mark_official(result: dict) -> dict:
+    """결과마다 공식 여부(목록·정부 도메인 기준)를 붙이고, 비공식 결과가 있으면 쓰임 제한을 알린다."""
+    items = result.get("results") if isinstance(result, dict) else None
+    if not items:
+        return result
+    approved = _od.approved_domains()
+    for it in items:
+        host = it.get("도메인") or urllib.parse.urlsplit(it.get("링크") or "").hostname or ""
+        it["공식"] = _od.is_official_host(host, approved)
+    if not all(it["공식"] for it in items):
+        result["공식_안내"] = "공식=false 결과는 " + _od.UNOFFICIAL_NOTE
+    return result
 
 
 def _fail(reason: str) -> dict:
@@ -509,14 +525,14 @@ class SearchHandler(BaseHTTPRequestHandler):
 
         self._send_json(
             200,
-            naver_search(
+            mark_official(naver_search(
                 query=data.get("query"),
                 kind=data.get("kind", "web"),
                 display=data.get("display", DEFAULT_DISPLAY),
                 sort=data.get("sort"),
                 days=data.get("days"),
                 queries=data.get("queries"),
-            ),
+            )),
         )
 
     def log_message(self, fmt: str, *args) -> None:
