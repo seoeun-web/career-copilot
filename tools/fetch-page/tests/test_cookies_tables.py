@@ -98,3 +98,18 @@ for rec, want in [({"url": "https://aws.amazon.com/x", "page": object()}, "읽�
     assert ("next_action" in r) == (want == "읽음"), r
 server._Explorer = real
 print("cookies/tables OK")
+
+# 링크 붙이기: 목록의 글 제목 문단에 같은 사이트 글 주소만
+board = ("<div class='board-section'><a href='./view.do?seq=4028&amp;srchWord='>\n[시험]\n"
+         "2027년도 제92회 의사 국가시험 실기시험 합격자 공고\n게시일 :\n2026-11-27</a></div>"
+         "<a href='https://blog.example.com/p/1'>\n2027년도 제92회 의사 국가시험 실기시험 합격자 공고 정리\n</a>"
+         "<a href='https://other.example.org/x'>\n외부 실기시험 합격자 공고 안내 페이지로 이동합니다 확인\n</a>")
+pg = server.parse_page(board)
+base = "https://www.kuksiwon.or.kr/notice/brd/m_51/list.do?seq=51"
+paras, _ = server.find_paragraphs(pg.get_text(), ["실기시험 합격자"])
+server.attach_links(paras, pg.links, base)
+by = {p["text"]: p.get("url") for p in paras}
+assert by["2027년도 제92회 의사 국가시험 실기시험 합격자 공고"].startswith("https://www.kuksiwon.or.kr/notice/brd/m_51/view.do?seq=4028"), by
+assert all(u is None for t, u in by.items() if t != "2027년도 제92회 의사 국가시험 실기시험 합격자 공고"), by  # 외부 링크는 안 붙음
+assert next(p for p in paras if p.get("url"))["url_official"] is True
+print("links OK")

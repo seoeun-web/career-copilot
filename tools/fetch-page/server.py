@@ -2478,6 +2478,25 @@ def find_table_rows(tables: list[dict], keywords: list[str]) -> tuple[list[dict]
     return out, missing
 
 
+def attach_links(secs: list[dict], links: list[dict], base_url: str) -> None:
+    """문단이 목록의 링크 글자(줄 하나)와 같으면 그 링크 주소를 붙인다. 같은 사이트(base domain) 링크만.
+    붙인 주소는 에이전트가 다시 fetch_page로 열 때 공식 판정·비공식 날짜 제거를 똑같이 거친다."""
+    base = derive_base_domain(urllib.parse.urlsplit(base_url).hostname or "")
+    for sec in secs:
+        if sec.get("match") != "문단" or "url" in sec:
+            continue
+        for ln in links:
+            lines = [re.sub(r"\s+", " ", x).strip() for x in (ln.get("text") or "").split("\n")]
+            if sec["text"] not in lines:
+                continue
+            u = urllib.parse.urljoin(base_url, ln.get("href") or "")
+            parts = urllib.parse.urlsplit(u)
+            if parts.scheme in ("http", "https") and derive_base_domain(parts.hostname or "") == base:
+                sec["url"] = normalize_url(u)
+                sec["url_official"] = is_verified_official(parts.hostname or "")
+                break
+
+
 def read_sections(url: str, keywords: list) -> dict:
     """url 한 페이지에서 keywords 제목의 본문. HTML은 정적 → (제목이 없거나 너무 짧으면) 헤드리스 순."""
     # 모델이 [{"title": "변경", "keywords": [...]}] 처럼 객체로 보내기도 한다 → 제목(title, 없으면 keyword·name)만 쓴다
@@ -2526,6 +2545,8 @@ def read_sections(url: str, keywords: list) -> dict:
     secs, missing = find_sections(text, kws)
     if missing:  # 제목이 없는 문서(보도자료 등): 그 낱말이 든 문단을 대신 돌려준다
         paras, missing = find_paragraphs(text, missing)
+        if kind is None:  # 게시판 목록: 글 제목 문단에 그 글 주소를 붙인다 (국시원 공고 목록 → seq=4028)
+            attach_links(paras, page.links, final)
         secs += paras
     if missing and kind is None:  # 문단도 없으면: 낱말이 표 머리칸에 있는 표 (연도별 합격 현황 등)
         rows, missing = find_table_rows(page.tables, missing)
