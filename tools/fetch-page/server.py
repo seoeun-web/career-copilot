@@ -12,6 +12,9 @@ registered as a Dify custom tool via openapi.yaml in this directory.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import contextvars
+import http.cookiejar
 import ipaddress
 import json
 import logging
@@ -1269,6 +1272,40 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# 쿠키: 도구 요청(fetch_page·sections 한 번)마다 새 통을 쓰고 끝나면 버린다. 세션 쿠키가 있어야 리다이렉트
+# 왕복을 멈추는 사이트(국시원 /index.do ↔ /tempSite/index.do)용. 값은 로그에 남기지 않는다.
+_COOKIES: contextvars.ContextVar = contextvars.ContextVar("fetch_page_cookies", default=None)
+
+
+@contextlib.contextmanager
+def cookie_session():
+    token = _COOKIES.set(http.cookiejar.CookieJar())
+    try:
+        yield _COOKIES.get()
+    finally:
+        _COOKIES.reset(token)
+
+
+def _with_cookies(fn):
+    """도구 진입 함수(fetch_page·read_sections)를 새 쿠키 통 안에서 돌린다."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with cookie_session():
+            return fn(*a, **k)
+    return run
+
+
+def _opener(no_redirect: bool = False) -> urllib.request.OpenerDirector:
+    """지금 요청의 쿠키 통을 쓰는 opener. 요청 밖에서 부르면 이 opener만의 통을 쓴다."""
+    jar = _COOKIES.get()
+    if jar is None:  # 빈 CookieJar는 거짓이라 `or`를 쓰면 매번 새 통이 된다
+        jar = http.cookiejar.CookieJar()
+    handlers = [urllib.request.HTTPCookieProcessor(jar)] + ([_NoRedirect()] if no_redirect else [])
+    return urllib.request.build_opener(*handlers)
+
+
 def normalize_url(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     path = urllib.parse.quote(parts.path, safe="/%")
@@ -1371,7 +1408,7 @@ def _fetch_static(
     def verified(cur: str) -> bool:
         return is_verified_official(urllib.parse.urlsplit(cur).hostname)
 
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = _opener(no_redirect=True)
     http_redirects_used = 0
     soft_redirects_used = 0
     current_url = url
@@ -1562,7 +1599,7 @@ def _fetch_plain_bytes(
     _polite_wait(url)
     req = urllib.request.Request(url, data=data, headers=REQUEST_HEADERS, method=http_method)
     try:
-        with urllib.request.urlopen(req, timeout=_timeout()) as resp:
+        with _opener().open(req, timeout=_timeout()) as resp:
             body = resp.read(max_bytes + 1)
             return None if len(body) > max_bytes else body
     except Exception:
@@ -1903,7 +1940,7 @@ class _Explorer:
         _polite_wait(url)
         req = urllib.request.Request(url, headers=REQUEST_HEADERS)
         try:
-            with urllib.request.urlopen(req, timeout=_timeout()) as resp:
+            with _opener().open(req, timeout=_timeout()) as resp:
                 final = resp.geturl()
                 if validate_url_or_reason(final, self.allowed_override) is not None:
                     return None
@@ -2402,6 +2439,7 @@ def find_sections(text: str, keywords: list[str]) -> tuple[list[dict], list[str]
 
 
 PARAGRAPH_MIN, PARAGRAPH_MAX, PARAGRAPHS_PER_KEYWORD = 30, 600, 3
+TABLE_MAX = 1500  # 표 대체 한 번에 돌려줄 글자 수
 
 
 def find_paragraphs(text: str, keywords: list[str]) -> tuple[list[dict], list[str]]:
@@ -2414,6 +2452,29 @@ def find_paragraphs(text: str, keywords: list[str]) -> tuple[list[dict], list[st
         if not hits:
             missing.append(kw)
         out += [{"keyword": kw, "match": "문단", "text": h[:PARAGRAPH_MAX], "truncated": len(h) > PARAGRAPH_MAX} for h in hits]
+    return out, missing
+
+
+@_with_cookies
+def find_table_rows(tables: list[dict], keywords: list[str]) -> tuple[list[dict], list[str]]:
+    """제목·문단에서 못 찾은 낱말이 표 머리칸에 있으면 그 표를 "머리칸: 값" 줄로 돌려준다 (페이지 순서, TABLE_MAX자 안)."""
+    out, missing = [], []
+    for kw in keywords:
+        pat, hit = _keyword_re(kw), None
+        for t in tables:
+            grid = _tables.expand_grid(t["rows"])
+            head = next((r for r in grid if _tables._is_header_row(r)), None)
+            if head and any(pat.search(_tables._clean(c["text"])) for c in head):
+                hit = (head, [r for r in grid if r is not head and not _tables._is_header_row(r)])
+                break
+        if not hit:
+            missing.append(kw)
+            continue
+        names = [_tables._clean(c["text"]) for c in hit[0]]
+        lines = [" · ".join(f"{n}: {_tables._clean(c['text'])}" for n, c in zip(names, r) if _tables._clean(c["text"]))
+                 for r in hit[1]]
+        text = "\n".join(ln for ln in lines if ln)
+        out.append({"keyword": kw, "match": "표", "text": text[:TABLE_MAX], "truncated": len(text) > TABLE_MAX})
     return out, missing
 
 
@@ -2434,7 +2495,7 @@ def read_sections(url: str, keywords: list) -> dict:
         return _qnet_sections(url, qnet_q, kws, override)
     _polite_wait(url)
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=REQUEST_HEADERS), timeout=_timeout()) as resp:
+        with _opener().open(urllib.request.Request(url, headers=REQUEST_HEADERS), timeout=_timeout()) as resp:
             final = resp.geturl()
             if (why := validate_url_or_reason(final, override)) is not None:
                 return _fail(why)
@@ -2451,7 +2512,8 @@ def read_sections(url: str, keywords: list) -> dict:
             html = body.decode(charset, errors="replace")
         except LookupError:
             html = body.decode("utf-8", errors="replace")
-        text, method = parse_page(html).get_text(), "static"
+        page = parse_page(html)
+        text, method = page.get_text(), "static"
         if HEADLESS_AVAILABLE and (len(text) < 300 or find_sections(text, kws)[1]):  # 못 찾은 제목이 있으면 화면을 그려서 다시
             hl = _headless.render_and_sniff(final, override, timeout_s=20)
             if hl and hl.html and not hl.final_url.startswith("chrome-error"):
@@ -2465,6 +2527,9 @@ def read_sections(url: str, keywords: list) -> dict:
     if missing:  # 제목이 없는 문서(보도자료 등): 그 낱말이 든 문단을 대신 돌려준다
         paras, missing = find_paragraphs(text, missing)
         secs += paras
+    if missing and kind is None:  # 문단도 없으면: 낱말이 표 머리칸에 있는 표 (연도별 합격 현황 등)
+        rows, missing = find_table_rows(page.tables, missing)
+        secs += rows
     msg = "" if secs and not missing else (f"본문에서 찾지 못한 제목: {', '.join(missing)}. 제목을 다른 말로 바꿔 다시 부르거나, "
                                             "그 내용이 없는 문서일 수 있다고 안내하세요" if missing else "")
     res = _result("읽음" if secs else "읽을 수 없음", final, msg, verified_official=is_verified_official(host))
@@ -2588,6 +2653,7 @@ def _qnet_sections(url: str, q: dict, kws: list[str], override: set[str]) -> dic
     return out
 
 
+@_with_cookies
 def fetch_page(url, source_type: str | None = None, exam_name: str | None = None,
                search_rank: int | None = None, retry: bool = False) -> dict:
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
@@ -2749,7 +2815,11 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         else:
             message = start_rec.get("reason") or "일정을 찾지 못했습니다"
         fail_verified = ex.verified_value(urllib.parse.urlsplit(start_rec.get("final_url") or start_url).hostname or "")
-        result = _result("읽을 수 없음", url, message, links=ex.response_links(None), verified_official=fail_verified)
+        # 페이지는 읽었는데 일정(날짜)만 없을 때: '못 열었다'로 읽히지 않게 읽음 + 일정 0건 + 본문 읽는 방법
+        read_ok = start_rec.get("page") is not None and not start_rec.get("reason") and not start_rec.get("image_only")
+        result = _result("읽음" if read_ok else "읽을 수 없음", url, message, links=ex.response_links(None), verified_official=fail_verified)
+        if read_ok:
+            result["next_action"] = "이 페이지 본문은 sections로 다시 읽으세요. 예: 물은 내용의 낱말"
         result["complete"] = False
         result["visited"] = visited
         record_status(False, start_rec.get("final_url") or start_url)

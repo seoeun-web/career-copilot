@@ -65,7 +65,7 @@ class FakeResp:
         return self.body
 
 
-server.urllib.request.urlopen = lambda req, timeout=None: FakeResp(b"%PDF-1.7 fake")
+server._opener = lambda no_redirect=False: type("O", (), {"open": staticmethod(lambda req, timeout=None: FakeResp(b"%PDF-1.7 fake"))})()
 server._polite_wait = lambda url: None
 server._documents.extract_document = lambda body: ("pdf", "2027년도 시행계획\n" + BODY.replace("□ 응시자격", "4. 응시자격 및 서류심사"), False)
 r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["서류심사", "응시자격"])
