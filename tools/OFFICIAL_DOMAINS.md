@@ -12,6 +12,9 @@
 - web_search_global(naver-search 서버 `/search/global`, Tavily): 해외 기관 시험용. 결과마다 같은 기준으로 `공식`.
   Dify의 ddgo_search·google_search·tavily_search 플러그인은 빼고 이 도구로 바꾼다(키: naver-search `.env`의 `TAVILY_API_KEY`).
 
+## 해외 시험 기관 (2026-12-06)
+aws.amazon.com, cloud.google.com, learn.microsoft.com, pmi.org, cfainstitute.org, ets.org, ielts.org, ielts.idp.com, ieltskorea.org(IDP 한국), comptia.org, isc2.org, isaca.org. pearsonvue.com(접수 대행)은 넣지 않음. British Council IELTS 주소는 확인하지 못해 보류.
+
 ## 1단계 (적용됨)
 정부 도메인 규칙을 코드로, 시작 목록에 국시원·한국산업인력공단·한국청소년활동진흥원·금융투자협회 추가.
 

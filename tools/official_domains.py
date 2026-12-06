@@ -12,6 +12,10 @@ DEFAULT_ALLOW: list[str] = [
     "q-net.or.kr", "hrdkorea.or.kr", "kuksiwon.or.kr", "kywa.or.kr", "kofia.or.kr",
     "toeic.co.kr", "toeicswt.co.kr", "opic.or.kr", "teps.or.kr", "hsk-korea.co.kr", "jlpt.or.kr",
     "korcham.net", "kpc.or.kr", "hanja.re.kr", "dataq.or.kr",
+    # 해외 기관이 직접 운영하는 시험 (2026-12-06 사용자 확인). 하위 도메인까지 공식이라 amazon.com·google.com·idp.com 전체는 넣지 않는다.
+    "aws.amazon.com", "cloud.google.com", "learn.microsoft.com", "pmi.org", "cfainstitute.org", "ets.org",
+    "ielts.org", "ielts.idp.com", "ieltskorea.org",  # IDP 아이엘츠 한국: ielts.idp.com/korea → ieltskorea.org
+    "comptia.org", "isc2.org", "isaca.org",
 ]
 GOV_DOMAINS = ("go.kr", "korea.kr", "gov.kr")
 UNOFFICIAL_NOTE = "비공식 출처: 시험 날짜·접수 기간·합격 발표일·시험장의 근거로 쓰지 말 것"

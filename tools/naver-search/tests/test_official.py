@@ -45,6 +45,6 @@ server.urllib.request.urlopen = _fake
 r = server.mark_official(server.web_search_global("AWS exam", max_results=50))
 assert sent["body"]["max_results"] == server.GLOBAL_MAX_RESULTS and sent["auth"] == "Bearer test", sent
 assert [i["도메인"] for i in r["results"]] == ["aws.amazon.com", "someblog.example.com"], r
-assert all(i["공식"] is False for i in r["results"]) and "공식_안내" in r, r  # 해외 기관은 아직 목록에 없다
+assert [i["공식"] for i in r["results"]] == [True, False] and "공식_안내" in r, r  # aws.amazon.com은 공식, 블로그는 비공식
 assert server.web_search_global("  ")["success"] is False
 print("global OK")
