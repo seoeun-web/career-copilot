@@ -249,6 +249,8 @@ The list rows only arrive by XHR and a notice opens only by POST, so links can't
 - Detail (`man00402` + `ARTL_SEQ`): POSTs `BOARD_ID=Q001&ARTL_SEQ=<n>…` →
   `notice: {title, date, text (≤8000 chars), truncated, attachments: [{name, url}]}`. An attachment `url`
   (GET `man00402s01`) reads as a document through fetch_page (or `sections`).
+- With `sections`: a detail URL reads the notice the same way and finds the titles in `notice.text`
+  (`sections`, `missing`, plus the whole `notice`); a list URL ignores `sections` and returns `notices`.
 
 `method: "qnet_notice"`; nothing is saved (no 보관함, 학습 경로, exam_status). A failed read is
 `읽을 수 없음`. Self-check: `python3 tests/test_qnet_notice.py`.

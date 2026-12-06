@@ -2386,6 +2386,8 @@ def read_sections(url: str, keywords: list) -> dict:
     override = {derive_base_domain(host)} if host else set()
     if (why := validate_url_or_reason(url, override)) is not None:
         return _fail(why)
+    if (qnet_q := qnet_notice_query(url)) is not None:  # 큐넷 공지는 POST로만 열려서 정적·헤드리스 읽기로는 본문이 없다
+        return _qnet_sections(url, qnet_q, kws, override)
     _polite_wait(url)
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=REQUEST_HEADERS), timeout=_timeout()) as resp:
@@ -2523,6 +2525,20 @@ def read_qnet_notice(url: str, q: dict, allowed_override: set[str] | None) -> di
     return {**_result("읽음", url, "Q-Net 공지사항 목록입니다 (최신순, date는 최종수정일). 공지 본문·첨부파일은 "
                       "notices[].url을 그대로 fetch_page에 넘기면 읽힙니다", verified_official=verified),
             "method": "qnet_notice", "notices": notices}
+
+
+def _qnet_sections(url: str, q: dict, kws: list[str], override: set[str]) -> dict:
+    """sections 모드의 큐넷 공지: 상세(ARTL_SEQ)면 공지 본문에서 제목별 본문을 찾고 notice도 함께, 목록이면 sections 없이 notices."""
+    res = read_qnet_notice(url, q, override)
+    if "notice" not in res:  # 목록(또는 본문을 못 읽음): sections는 무시
+        return {**res, "sections": [], "missing": kws} if q["id"] == "man00402" and q.get("ARTL_SEQ", "").isdigit() else res
+    text = res["notice"]["text"]
+    secs, missing = find_sections(text, kws)
+    out = {**res, "sections": secs, "missing": missing, "text_length": len(text)}
+    if missing:
+        out["message"] = (f"공지 본문에서 찾지 못한 제목: {', '.join(missing)}. notice.text에 공지 본문 전체가 있으니 "
+                          "거기서 확인하거나, 첨부파일(attachments[].url)을 sections와 함께 다시 부르세요")
+    return out
 
 
 def fetch_page(url, source_type: str | None = None, exam_name: str | None = None,

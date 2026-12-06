@@ -83,6 +83,56 @@ form = urllib.parse.parse_qs(data.decode())
 assert form["ARTL_SEQ"] == ["5263726"] and form["BOARD_ID"] == ["Q001"], form
 assert r["상태"] == "읽음" and r["notice"]["title"].startswith("2026년도 제34회") and len(r["notice"]["attachments"]) == 2, r
 
+# --- sections mode (read_sections): a detail URL reads the notice by POST and finds the titles in notice.text
+r = server.read_sections(by_seq["5263726"]["url"], ["개정", "없는제목"])
+url, method, data = calls[-1]
+assert method == "POST" and urllib.parse.parse_qs(data.decode())["ARTL_SEQ"] == ["5263726"], calls[-1]
+assert r["상태"] == "읽음" and r["method"] == "qnet_notice", r
+assert r["notice"]["title"].startswith("2026년도 제34회") and len(r["notice"]["attachments"]) == 2, r  # 본문·첨부 그대로
+assert [s["keyword"] for s in r["sections"]] == ["개정"] and "한국청소년활동진흥원" in r["sections"][0]["text"], r["sections"]
+assert r["missing"] == ["없는제목"] and "없는제목" in r["message"], r
+# a list URL with sections: sections are ignored, notices come back
+r = server.read_sections(BASE + "id=man00401&gSite=L&gId=66", ["변경"])
+assert r["상태"] == "읽음" and len(r["notices"]) == 8 and "sections" not in r, r
+assert calls[-1][1] == "GET" and "man00401s01" in calls[-1][0], calls[-1]
+# an attachment URL (man00402s01) is not a notice page: it still goes to the document reader
+n_calls = len(calls)
+doc_urls = []
+
+
+class FakeResp:
+    def __init__(self, u):
+        self.u = u
+        self.headers = type("H", (), {"get_content_charset": lambda self: None})()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def geturl(self):
+        return self.u
+
+    def read(self, n):
+        return ("응시자격\n" + "청소년지도사 2급은 학사 학위와 검정과목 이수가 필요합니다. " * 20).encode()
+
+
+def fake_urlopen(req, timeout=None):
+    doc_urls.append(req.full_url)
+    return FakeResp(req.full_url)
+
+
+real_urlopen, server.urllib.request.urlopen = server.urllib.request.urlopen, fake_urlopen
+real_polite, server._polite_wait = server._polite_wait, lambda url: None
+real_hl, server.HEADLESS_AVAILABLE = server.HEADLESS_AVAILABLE, False
+att = view["attachments"][0]["url"]
+assert server.qnet_notice_query(att) is None
+r = server.read_sections(att, ["응시자격"])
+server.urllib.request.urlopen, server._polite_wait, server.HEADLESS_AVAILABLE = real_urlopen, real_polite, real_hl
+assert doc_urls == [att] and len(calls) == n_calls, (doc_urls, calls[n_calls:])
+assert r["method"] != "qnet_notice" and "notice" not in r, r
+
 server._fetch_plain_bytes = lambda *a, **k: None  # site down
 r = server.fetch_page(BASE + "id=man00401&gSite=L&gId=67", retry=True)
 assert r["상태"] == "읽을 수 없음" and "목록" in r["message"], r
