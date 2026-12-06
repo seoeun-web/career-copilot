@@ -319,16 +319,20 @@ paths:
                     type: string
                     description: Present when the exam's saved 학습 경로 supplied the answer; echoes `url`.
                   verified_official:
-                    oneOf:
-                      - type: boolean
-                      - type: string
-                        enum: ["likely"]
+                    type: boolean
                     description: >-
-                      true: the final page's domain is on the allowlist
-                      (incl. registered 공식 후보) or ends in .go.kr.
-                      "likely": not allowlisted, but official_score ≥ 5 —
-                      treat as probably official, cite it, but say it is
-                      not yet verified. false: neither.
+                      Same as `official` (도구 응답 출구에서 목록 기준으로 다시 정함; likely는 쓰지 않음).
+                  official:
+                    type: boolean
+                    description: >-
+                      true only when the final page's domain is a government domain (.go.kr, korea.kr, gov.kr)
+                      or on the official list (../official_domains.py + ALLOWED_DOMAINS + approved 공식 후보).
+                  official_note:
+                    type: string
+                    description: Present when official is false — do not use this source for exam dates, application periods, result dates or venues.
+                  events_removed:
+                    type: string
+                    description: Present when events/rounds were emptied because the source is not official.
                   official_score:
                     type: integer
                     description: Only for a start site that is not allowlisted/.go.kr. 5 or more = "likely".

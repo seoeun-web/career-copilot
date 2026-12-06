@@ -27,8 +27,8 @@ is the only writer of 변경 알림, and tracks/deletes a 학습된 경로 that
 fails across consecutive daily runs). The model has no save path into any
 of the three stores at all. The same DB also holds fetch-page's 공식 후보 / 실패 사례
 tables (`list_record type="공식 후보"/"실패 사례"`, read-only); only
-`fetch-page/approve_domain.py` (shell, or its daily `--auto` run after
-schedule-watch) changes the allowlist. notion-records also serves the
+`fetch-page/approve_domain.py` (shell; the daily `--auto` run is no longer
+chained, see OFFICIAL_DOMAINS.md) changes the allowlist. notion-records also serves the
 weekly reports (`tools/data/reports/`) read-only at `GET /reports`.
 
 `fetch-page` additionally keeps its own `.venv` (playwright, pdfminer.six,
@@ -38,7 +38,7 @@ see its README) —
 
 ## 공유 모듈 설치 (한 번만)
 
-`notion_client.py`와 `schedule_cache_store.py`는 `pyproject.toml`로 묶여 있어서, 각 도구가 `sys.path`를 고치지 않고 바로 import한다. 쓰는 인터프리터마다 한 번 설치한다:
+`notion_client.py`, `schedule_cache_store.py`, `official_domains.py`는 `pyproject.toml`로 묶여 있어서, 각 도구가 `sys.path`를 고치지 않고 바로 import한다. 쓰는 인터프리터마다 한 번 설치한다:
 
 ```bash
 cd ~/career-copilot/tools

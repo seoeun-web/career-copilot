@@ -123,13 +123,13 @@ def fake_urlopen(req, timeout=None):
     return FakeResp(req.full_url)
 
 
-real_urlopen, server.urllib.request.urlopen = server.urllib.request.urlopen, fake_urlopen
+real_opener, server._opener = server._opener, lambda no_redirect=False: type("O", (), {"open": staticmethod(fake_urlopen)})()
 real_polite, server._polite_wait = server._polite_wait, lambda url: None
 real_hl, server.HEADLESS_AVAILABLE = server.HEADLESS_AVAILABLE, False
 att = view["attachments"][0]["url"]
 assert server.qnet_notice_query(att) is None
 r = server.read_sections(att, ["응시자격"])
-server.urllib.request.urlopen, server._polite_wait, server.HEADLESS_AVAILABLE = real_urlopen, real_polite, real_hl
+server._opener, server._polite_wait, server.HEADLESS_AVAILABLE = real_opener, real_polite, real_hl
 assert doc_urls == [att] and len(calls) == n_calls, (doc_urls, calls[n_calls:])
 assert r["method"] != "qnet_notice" and "notice" not in r, r
 
