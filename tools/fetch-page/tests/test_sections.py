@@ -72,8 +72,10 @@ assert r["상태"] == "읽음" and r["method"] == "pdf" and not r["missing"], r
 assert r["sections"][0]["keyword"] == "서류심사" and "서류심사" in r["sections"][0]["text"], r["sections"]
 # 객체 배열로 와도 같은 결과 (Dify 모델이 [{"title": …, "keywords": […]}] 로 보낸 실제 사례)
 r2 = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf",
-                          [{"title": "서류심사", "keywords": ["2급"]}, {"keyword": "응시자격"}, "서류심사"])
+                          [{"title": "서류심사", "keywords": ["2급"]}, {"keyword": "응시자격"}, "서류심사"])  # 객체·문자열 섞임
 assert [s["keyword"] for s in r2["sections"]] == [s["keyword"] for s in r["sections"]] and not r2["missing"], r2
+r3 = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", [{"title": "서류심사"}, {"title": "응시자격"}])
+assert [s["keyword"] for s in r3["sections"]] == [s["keyword"] for s in r["sections"]] and not r3["missing"], r3
 server._documents.extract_document = lambda body: ("pdf", None, True)
 r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["응시자격"])
 assert r["상태"] == "읽을 수 없음" and "이미지" in r["message"], r

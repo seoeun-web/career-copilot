@@ -92,7 +92,8 @@ paths:
                     자격 안내 페이지의 응시자격·서류심사 조건을 읽을 때 쓴다.
                     url이 필요하고 그 한 페이지만 읽으며(탐색·저장 없음),
                     exam_name·source_type은 쓰지 않는다. 못 찾은 제목은
-                    missing에 온다.
+                    missing에 온다. 예: ["응시자격", "서류심사"]. 제목 객체
+                    [{"title": "응시자격"}]로 보내도(문자열과 섞여도) title만 제목으로 읽는다.
       responses:
         "200":
           description: >-
