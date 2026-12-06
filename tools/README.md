@@ -27,8 +27,8 @@ is the only writer of 변경 알림, and tracks/deletes a 학습된 경로 that
 fails across consecutive daily runs). The model has no save path into any
 of the three stores at all. The same DB also holds fetch-page's 공식 후보 / 실패 사례
 tables (`list_record type="공식 후보"/"실패 사례"`, read-only); only
-`fetch-page/approve_domain.py` (shell, or its daily `--auto` run after
-schedule-watch) changes the allowlist. notion-records also serves the
+`fetch-page/approve_domain.py` (shell; the daily `--auto` run is no longer
+chained, see OFFICIAL_DOMAINS.md) changes the allowlist. notion-records also serves the
 weekly reports (`tools/data/reports/`) read-only at `GET /reports`.
 
 `fetch-page` additionally keeps its own `.venv` (playwright, pdfminer.six,

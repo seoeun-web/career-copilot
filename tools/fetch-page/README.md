@@ -347,8 +347,9 @@ read-only.
 
 ### Auto-registration (`approve_domain.py`, `config/`)
 
-`fetch-page-official.service` runs `approve_domain.py --auto` after every
-schedule-watch run (`OnSuccess=`/`OnFailure=`). A candidate is
+**Not chained any more** (2026-12-06): 공식 목록은 내용 점수로 자동 등록하지 않는다
+(`../OFFICIAL_DOMAINS.md`). `approve_domain.py --auto` can still be run by hand; it used to run
+after every schedule-watch run (`OnSuccess=`/`OnFailure=`). A candidate is
 registered (`source="auto"`, `approved_at` = 등록일, reasons kept) when
 ALL of `config/official.yaml`'s `auto_register` hold: ≥3 distinct success
 days, `official_score` ≥ `min_score`, a verifying TLS certificate

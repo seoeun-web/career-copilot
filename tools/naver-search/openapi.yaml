@@ -149,3 +149,47 @@ paths:
                   message: { type: string }
         "400":
           description: Malformed request body.
+  /search/global:
+    post:
+      operationId: web_search_global
+      summary: Web search for exams run directly by overseas organizations (AWS, PMI, ETS ...)
+      description: >-
+        Global web search (Tavily). Use for exams an overseas organization runs
+        itself; use naver_search for Korean exams. Each result carries 공식
+        (true only for the official list / government domains); results with
+        공식=false must not be used for exam dates, application periods, result
+        dates or venues.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, description: Search query text (English works best for overseas exams). }
+                max_results: { type: integer, minimum: 1, maximum: 10, default: 5 }
+      responses:
+        "200":
+          description: Results in the same shape as naver_search kind=web, plus 공식 per result.
+          content:
+            text/plain:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  query: { type: string }
+                  kind: { type: string, enum: [global] }
+                  총건수: { type: integer }
+                  공식_안내: { type: string }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        제목: { type: string }
+                        링크: { type: string }
+                        요약: { type: string }
+                        도메인: { type: string }
+                        공식: { type: boolean }
+                  message: { type: string }

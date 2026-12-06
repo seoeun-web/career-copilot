@@ -3,9 +3,10 @@ Description=Daily exam-schedule change check (schedule-watch)
 After=network-online.target
 # After every run (success or failure), check that fetch-page still finds
 # each test site's schedule; flips are logged to 변경 알림.
-# fetch-page-official.service then auto-registers/revokes 공식 후보 domains.
-OnSuccess=fetch-page-regression.service fetch-page-official.service home-interests.service
-OnFailure=fetch-page-regression.service fetch-page-official.service home-interests.service
+# fetch-page-official.service (approve_domain.py --auto) is no longer chained: 공식 목록은 내용 점수로
+# 자동 등록하지 않는다 (tools/OFFICIAL_DOMAINS.md). 수동 승인(approve_domain.py <domain>)은 그대로 쓸 수 있다.
+OnSuccess=fetch-page-regression.service home-interests.service
+OnFailure=fetch-page-regression.service home-interests.service
 
 [Service]
 Type=oneshot

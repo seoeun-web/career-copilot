@@ -9,7 +9,8 @@
   `events`·`rounds`를 비우고(`events_removed`) `data/unofficial_dates.jsonl`에 남긴다.
 - naver_search: 결과마다 `공식` true/false, 비공식이 섞이면 `공식_안내`.
 - 주간 점검(검수자 보고)이 `unofficial_dates.jsonl`의 최근 7일을 도메인별로 센다.
-- ddgo_search·google_search·tavily_search는 Dify 마켓플레이스 플러그인이라 이 기준이 아직 닿지 않는다.
+- web_search_global(naver-search 서버 `/search/global`, Tavily): 해외 기관 시험용. 결과마다 같은 기준으로 `공식`.
+  Dify의 ddgo_search·google_search·tavily_search 플러그인은 빼고 이 도구로 바꾼다(키: naver-search `.env`의 `TAVILY_API_KEY`).
 
 ## 1단계 (적용됨)
 정부 도메인 규칙을 코드로, 시작 목록에 국시원·한국산업인력공단·한국청소년활동진흥원·금융투자협회 추가.
@@ -47,5 +48,5 @@
 ## 정리가 필요한 기존 기능
 `approve_domain.py --auto`(fetch-page-official.service, 매일 schedule-watch 뒤)는 `official_score`(내용 점수)와
 성공 일수로 도메인을 승인 목록에 **자동** 넣는다. 승인 목록은 공식 판정에 들어가므로 "내용 점수는 공식 판정에
-쓰지 않는다"와 부딪힌다. 선택지: (가) `--auto` 등록을 끄고 3단계 후보로만 올린다(추천), (나) 그대로 둔다.
-현재 승인 목록: gosi.kr, topcit.or.kr.
+쓰지 않는다"와 부딪힌다. → (가)로 정함(2026-12-06): schedule-watch 뒤 자동 실행을 끊었다. `approve_domain.py`를 손으로 돌리는 것은 그대로 된다.
+현재 승인 목록: gosi.kr(수동), topcit.or.kr(이전 `--auto`가 등록, 그대로 둠).

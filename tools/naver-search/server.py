@@ -100,6 +100,39 @@ def truncate_summary(s: str) -> str:
     return s[:SUMMARY_MAX_CHARS].rstrip() + "…"
 
 
+TAVILY_URL = "https://api.tavily.com/search"
+GLOBAL_DEFAULT_RESULTS, GLOBAL_MAX_RESULTS = 5, 10
+
+
+def web_search_global(query=None, max_results=GLOBAL_DEFAULT_RESULTS) -> dict:
+    """해외 기관이 직접 운영하는 시험(AWS·PMI·ETS 등)용 웹 검색. Tavily API를 감싸 naver_search kind=web과
+    같은 모양(제목·링크·요약·도메인)으로 돌려주고, 공식 표시는 응답 출구(mark_official)가 붙인다."""
+    key = os.environ.get("TAVILY_API_KEY", "")
+    if not key:
+        return _fail("TAVILY_API_KEY가 설정되지 않았습니다")
+    q = (query or "").strip() if isinstance(query, str) else ""
+    if not q:
+        return _fail("query가 필요합니다")
+    try:
+        n = max(1, min(int(max_results or GLOBAL_DEFAULT_RESULTS), GLOBAL_MAX_RESULTS))
+    except (TypeError, ValueError):
+        n = GLOBAL_DEFAULT_RESULTS
+    req = urllib.request.Request(TAVILY_URL, data=json.dumps({"query": q, "max_results": n, "search_depth": "basic"}).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT * 2) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return _fail(f"Tavily HTTP {e.code}")
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        return _fail(f"Tavily 호출 실패 ({type(e).__name__})")
+    results = [{"제목": clean_text(it.get("title") or ""), "링크": it.get("url") or "",
+                "요약": truncate_summary(clean_text(it.get("content") or "")),
+                "도메인": urllib.parse.urlsplit(it.get("url") or "").hostname or ""}
+               for it in data.get("results") or [] if it.get("url")]
+    return {"success": True, "query": q, "kind": "global", "총건수": len(results), "results": results}
+
+
 def mark_official(result: dict) -> dict:
     """결과마다 공식 여부(목록·정부 도메인 기준)를 붙이고, 비공식 결과가 있으면 쓰임 제한을 알린다."""
     items = result.get("results") if isinstance(result, dict) else None
@@ -508,7 +541,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self) -> None:
-        if self.path != "/search":
+        if self.path not in ("/search", "/search/global"):
             self._send_json(404, {"success": False, "message": "지원하지 않는 경로입니다"})
             return
 
@@ -523,6 +556,9 @@ class SearchHandler(BaseHTTPRequestHandler):
             self._send_json(400, _fail("요청 본문 형식이 올바르지 않습니다"))
             return
 
+        if self.path == "/search/global":
+            self._send_json(200, mark_official(web_search_global(data.get("query"), data.get("max_results", GLOBAL_DEFAULT_RESULTS))))
+            return
         self._send_json(
             200,
             mark_official(naver_search(
