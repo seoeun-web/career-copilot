@@ -44,6 +44,8 @@ def approved_domains() -> set[str]:
         return set()
 
 
+# 사람이 정한 제외 목록: 명단(2단계)에 있어도 공식으로 보지 않는다. 회사·신문사 전체 도메인처럼 시험 안내 밖의 글이 많은 곳.
+MANUAL_EXCLUDE = frozenset({"hankyung.com", "mk.co.kr", "kt.com"})  # 2026-12-06 사용자 결정
 _registry_cache: tuple[float, frozenset] = (-1.0, frozenset())
 
 
@@ -54,7 +56,7 @@ def registry_domains() -> frozenset:
         mtime = os.path.getmtime(REGISTRY_PATH)
         if mtime != _registry_cache[0]:
             with open(REGISTRY_PATH, encoding="utf-8") as f:
-                _registry_cache = (mtime, frozenset(e["domain"] for e in json.load(f).get("auto", [])))
+                _registry_cache = (mtime, frozenset(e["domain"] for e in json.load(f).get("auto", [])) - MANUAL_EXCLUDE)
         return _registry_cache[1]
     except Exception:  # 파일이 없거나 깨져도 시작 목록·정부 규칙으로는 판정한다
         return frozenset()

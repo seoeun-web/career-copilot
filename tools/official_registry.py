@@ -5,6 +5,8 @@
 - 나머지 등록 민간자격(candidates): 자동으로 넣지 않고 3단계 후보 판단 근거로만 둔다 (주간 점검이 씀)
 - 결과: data/official_registry.json, 바뀐 내용: data/official_registry_log.jsonl (추가·제외 도메인)
 - 키: DATA_GO_KR_SERVICE_KEY (활용신청 필요)
+- OFFICIAL_REGISTRY_APPLY=0: 바뀐 내용(added·removed)만 로그에 남기고 공식 목록 파일은 바꾸지 않는다 (applied: false)
+- official_domains.MANUAL_EXCLUDE: 사람이 정한 제외 목록. 명단에 있어도 auto에 넣지 않고 candidates로 보낸다
 
     python3 official_registry.py            # 가져와서 반영, 추가된 도메인 출력
     python3 official_registry.py --dry-run  # 반영하지 않고 무엇이 바뀌는지만
@@ -33,8 +35,14 @@ CERT_YES = {"공인", "부분공인"}  # 그 밖: 등록(공인 아님). 부분�
 
 def _get(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "career-copilot-official-registry"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    for i in range(3):  # odcloud가 가끔 읽기 시간 초과를 낸다
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except (TimeoutError, OSError):
+            if i == 2:
+                raise
+            time.sleep(5 * (i + 1))
 
 
 def latest_dataset_path(docs: dict) -> tuple[str, str]:
@@ -80,7 +88,8 @@ def classify(rows: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         if not h or str(r.get(F_STATE) or "").strip() not in VALID_STATES:
             continue
         open_host = _od.host_in(h, _od.OPEN_HOSTS)
-        bucket = opened if open_host else (auto if str(r.get(F_CERT) or "").strip() in CERT_YES else cand)
+        certified = str(r.get(F_CERT) or "").strip() in CERT_YES and h not in _od.MANUAL_EXCLUDE  # 제외 목록은 후보로
+        bucket = opened if open_host else (auto if certified else cand)
         e = bucket.setdefault(h, {"domain": h, "기관": set(), "자격명": set()})
         e["기관"].add(str(r.get(F_ORG) or "").strip())
         e["자격명"].add(str(r.get(F_NAME) or "").strip())
@@ -111,7 +120,14 @@ def run(dry_run: bool = False) -> dict:
     change = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "dataset": path, "as_of": as_of,
               "added": sorted(now - prev), "removed": sorted(prev - now), "auto": len(now), "candidates": len(cand),
               "skipped_open_hosts": [e["domain"] for e in opened]}
-    if not dry_run:
+    # OFFICIAL_REGISTRY_APPLY=0이면 바뀐 내용만 기록하고 공식 목록 파일은 그대로 둔다 (발표 전 고정)
+    apply = not dry_run and os.environ.get("OFFICIAL_REGISTRY_APPLY", "1") != "0"
+    change["applied"] = apply
+    if not dry_run and not apply:
+        os.makedirs(_od.DATA_DIR, exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(change, ensure_ascii=False) + "\n")
+    if apply:
         os.makedirs(_od.DATA_DIR, exist_ok=True)
         tmp = _od.REGISTRY_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -141,6 +157,8 @@ def self_test() -> None:
     assert [e["domain"] for e in auto] == ["a.or.kr"] and auto[0]["자격명"] == ["A2자격", "A자격"], auto
     assert [e["domain"] for e in cand] == ["b.co.kr"], cand
     assert [e["domain"] for e in opened] == ["blog.naver.com"], opened
+    a2, c2, _ = classify([{F_STATE: "등록완료", F_CERT: "공인", F_HOME: "https://www.hankyung.com", F_ORG: "한국경제신문", F_NAME: "TESAT"}])
+    assert a2 == [] and [e["domain"] for e in c2] == ["hankyung.com"]
     docs = {"paths": {"/x/1": {"get": {"summary": "민간자격등록정보_20251231"}}, "/x/2": {"get": {"summary": "민간자격등록정보_20260630"}}}}
     assert latest_dataset_path(docs) == ("/x/2", "20260630")
     print("official_registry OK")
