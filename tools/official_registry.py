@@ -25,10 +25,10 @@ DOCS_URL = "https://infuser.odcloud.kr/oas/docs?namespace=15075600/v1"
 API_BASE = "https://api.odcloud.kr/api"
 LOG_PATH = os.path.join(_od.DATA_DIR, "official_registry_log.jsonl")
 PER_PAGE = 1000
-# shortcut: 칸 이름·값은 공공데이터포털 컬럼 정의 기준. 활용신청 승인 뒤 실제 응답으로 확인한다.
+# 칸 이름·값은 2026-12-06 실제 응답(20260630 데이터셋, 87,478행)으로 확인함
 F_STATE, F_CERT, F_HOME, F_ORG, F_NAME = "현재상태", "공인여부", "기관홈페이지", "자격관리기관", "자격명"
-VALID_STATES = {"등록", "유효", "정상"}
-CERT_YES = {"Y", "공인", "국가공인", "예"}
+VALID_STATES = {"등록완료"}  # 그 밖: 등록폐지·등록취소
+CERT_YES = {"공인", "부분공인"}  # 그 밖: 등록(공인 아님). 부분공인 = 일부 등급만 국가공인
 
 
 def _get(url: str) -> dict:
@@ -62,7 +62,10 @@ def base_host(url: str) -> str | None:
         return None
     if "://" not in u:
         u = "http://" + u
-    h = (urllib.parse.urlsplit(u).hostname or "").lower().rstrip(".")
+    try:
+        h = (urllib.parse.urlsplit(u).hostname or "").lower().rstrip(".")
+    except ValueError:  # 실제 값에 전각 물음표 등 깨진 주소가 있음
+        return None
     h = h.removeprefix("www.")
     if "." not in h or h.replace(".", "").isdigit():
         return None
@@ -123,15 +126,16 @@ def run(dry_run: bool = False) -> dict:
 def self_test() -> None:
     assert base_host("http://www.Kpc.or.kr/main") == "kpc.or.kr"
     assert base_host("kacpta.or.kr") == "kacpta.or.kr"
+    assert base_host("cafe.naver.com？x") is None
     assert base_host("-") is None and base_host("http://1.2.3.4") is None
     rows = [
-        {F_STATE: "등록", F_CERT: "Y", F_HOME: "https://www.a.or.kr", F_ORG: "A협회", F_NAME: "A자격"},
-        {F_STATE: "등록", F_CERT: "Y", F_HOME: "a.or.kr/x", F_ORG: "A협회", F_NAME: "A2자격"},
-        {F_STATE: "등록", F_CERT: "N", F_HOME: "http://b.co.kr", F_ORG: "B", F_NAME: "B자격"},
-        {F_STATE: "등록", F_CERT: "N", F_HOME: "http://a.or.kr", F_ORG: "A협회", F_NAME: "A3자격"},  # 공인 도메인과 같으면 후보에서 뺌
-        {F_STATE: "폐지", F_CERT: "Y", F_HOME: "http://c.or.kr", F_ORG: "C", F_NAME: "C자격"},
-        {F_STATE: "등록", F_CERT: "Y", F_HOME: "https://blog.naver.com/x", F_ORG: "D", F_NAME: "D자격"},
-        {F_STATE: "등록", F_CERT: "Y", F_HOME: "", F_ORG: "E", F_NAME: "E자격"},
+        {F_STATE: "등록완료", F_CERT: "공인", F_HOME: "https://www.a.or.kr", F_ORG: "A협회", F_NAME: "A자격"},
+        {F_STATE: "등록완료", F_CERT: "공인", F_HOME: "a.or.kr/x", F_ORG: "A협회", F_NAME: "A2자격"},
+        {F_STATE: "등록완료", F_CERT: "등록", F_HOME: "http://b.co.kr", F_ORG: "B", F_NAME: "B자격"},
+        {F_STATE: "등록완료", F_CERT: "등록", F_HOME: "http://a.or.kr", F_ORG: "A협회", F_NAME: "A3자격"},  # 공인 도메인과 같으면 후보에서 뺌
+        {F_STATE: "등록폐지", F_CERT: "공인", F_HOME: "http://c.or.kr", F_ORG: "C", F_NAME: "C자격"},
+        {F_STATE: "등록완료", F_CERT: "공인", F_HOME: "https://blog.naver.com/x", F_ORG: "D", F_NAME: "D자격"},
+        {F_STATE: "등록완료", F_CERT: "공인", F_HOME: "", F_ORG: "E", F_NAME: "E자격"},
     ]
     auto, cand, opened = classify(rows)
     assert [e["domain"] for e in auto] == ["a.or.kr"] and auto[0]["자격명"] == ["A2자격", "A자격"], auto
