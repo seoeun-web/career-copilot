@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import queue
 import threading
 import time
 import urllib.parse
@@ -37,6 +38,55 @@ from playwright.sync_api import sync_playwright
 
 CHROMIUM_PATH = "/usr/bin/chromium"
 _semaphore = threading.Semaphore(1)
+
+# One browser for the server's life, owned by one worker thread (Playwright's
+# sync API is bound to the thread that started it). Every job still gets its
+# own fresh context, so cookies/routes never leak between calls. A job runs
+# only while _semaphore is held, so jobs never overlap.
+_jobs: "queue.Queue" = queue.Queue()
+_worker: threading.Thread | None = None
+_worker_lock = threading.Lock()
+LAUNCH_TIMEOUT_S = 15
+
+
+def _worker_loop() -> None:
+    pw = sync_playwright().start()
+    browser = None
+    while True:
+        fn, box, done = _jobs.get()
+        try:
+            if browser is None or not browser.is_connected():
+                browser = pw.chromium.launch(executable_path=CHROMIUM_PATH, headless=True, args=["--no-sandbox"],
+                                             timeout=LAUNCH_TIMEOUT_S * 1000)
+            box.append(("ok", fn(browser)))
+        except Exception as e:  # a crashed browser is relaunched on the next job
+            box.append(("err", e))
+            try:
+                if browser is not None:
+                    browser.close()
+            except Exception:
+                pass
+            browser = None
+        finally:
+            done.set()
+
+
+def _run(fn, wait_s: float):
+    """Runs fn(browser) on the browser thread; raises on error or after wait_s."""
+    global _worker
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_worker_loop, name="headless-browser", daemon=True)
+            _worker.start()
+    box: list = []
+    done = threading.Event()
+    _jobs.put((fn, box, done))
+    if not done.wait(wait_s):
+        raise TimeoutError("headless job did not finish")
+    kind, value = box[0]
+    if kind == "err":
+        raise value
+    return value
 
 MAX_JSON_RESPONSES = 50
 MAX_RESPONSE_BODY_BYTES = 300_000
@@ -83,11 +133,10 @@ def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15,
     acquired = _semaphore.acquire(timeout=timeout_s)
     if not acquired:
         return None
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                executable_path=CHROMIUM_PATH, headless=True, args=["--no-sandbox"], timeout=timeout_s * 1000,
-            )
+
+    def job(browser):
+        context = None
+        if True:
             try:
                 context = browser.new_context(
                     user_agent=(
@@ -168,7 +217,12 @@ def render_and_sniff(url: str, allowed_domains: set[str], timeout_s: int = 15,
                 html += _collect_tab_panels(page, html, final_url, deadline=time.monotonic() + TAB_BUDGET_S)
                 return HeadlessResult(html=html, final_url=final_url, json_responses=json_responses)
             finally:
-                browser.close()
+                if context is not None:
+                    context.close()
+
+    try:
+        # goto + settle + gate retry + tabs, with slack for launch; the job's own timeouts end it first
+        return _run(job, timeout_s * 2 + TAB_BUDGET_S + 10)
     except Exception:
         return None
     finally:
@@ -265,11 +319,9 @@ def click_discover(url: str, allowed_domains: set[str], timeout_s: int = 60,
 
     def left_ms(cap_ms: int) -> int:
         return int(max(500, min(cap_ms, (deadline - time.monotonic()) * 1000)))
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                executable_path=CHROMIUM_PATH, headless=True, args=["--no-sandbox"], timeout=timeout_s * 1000,
-            )
+    def job(browser):
+        context = None
+        if True:
             try:
                 context = browser.new_context(
                     user_agent=(
@@ -351,7 +403,11 @@ def click_discover(url: str, allowed_domains: set[str], timeout_s: int = 60,
                         found.append({"text": text, "url": dest})
                 return found
             finally:
-                browser.close()
+                if context is not None:
+                    context.close()
+
+    try:
+        return _run(job, timeout_s + 10)
     except Exception:
         return found
     finally:
