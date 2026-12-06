@@ -144,6 +144,9 @@ def mark_official(result: dict) -> dict:
         it["공식"] = _od.is_official_host(host, approved)
     if not all(it["공식"] for it in items):
         result["공식_안내"] = "공식=false 결과는 " + _od.UNOFFICIAL_NOTE
+        if result.get("kind") in ("web", "global"):  # 블로그·뉴스 검색은 공식 사이트 찾기가 아니라 후보 집계에서 뺀다
+            _od.log_seen("web_search_global" if result["kind"] == "global" else "naver_search",
+                         [it.get("도메인") or urllib.parse.urlsplit(it.get("링크") or "").hostname for it in items if not it["공식"]])
     return result
 
 

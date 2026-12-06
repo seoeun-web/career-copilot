@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import json
 import os
+import time
 
 # 시작 공식 목록 (시험 주관·시행 기관)
 DEFAULT_ALLOW: list[str] = [
@@ -19,6 +21,14 @@ DEFAULT_ALLOW: list[str] = [
 ]
 GOV_DOMAINS = ("go.kr", "korea.kr", "gov.kr")
 UNOFFICIAL_NOTE = "비공식 출처: 시험 날짜·접수 기간·합격 발표일·시험장의 근거로 쓰지 말 것"
+DATA_DIR = os.environ.get("OFFICIAL_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+REGISTRY_PATH = os.path.join(DATA_DIR, "official_registry.json")    # 2단계: 국가공인 민간자격 관리기관 (official_registry.py가 씀)
+SEEN_LOG = os.path.join(DATA_DIR, "unofficial_hosts.jsonl")         # 3단계: 도구가 비공식으로 본 도메인 (주간 점검이 셈)
+# 누구나 하위 페이지·하위 도메인을 만들 수 있는 곳: 명단에 있어도 공식으로 넣지 않는다
+OPEN_HOSTS = ("naver.com", "naver.me", "daum.net", "kakao.com", "tistory.com", "google.com", "blogspot.com",
+              "youtube.com", "instagram.com", "facebook.com", "wordpress.com", "wixsite.com", "wix.com", "weebly.com",
+              "modoo.at", "imweb.me", "creatorlink.net", "cafe24.com", "notion.site", "github.io", "netlify.app",
+              "vercel.app", "linktr.ee", "band.us", "kr.object.ncloudstorage.com", "amazonaws.com")
 
 
 def host_in(hostname: str, domains) -> bool:
@@ -34,9 +44,39 @@ def approved_domains() -> set[str]:
         return set()
 
 
+_registry_cache: tuple[float, frozenset] = (-1.0, frozenset())
+
+
+def registry_domains() -> frozenset:
+    """2단계 자동 반영 목록. 파일이 바뀌었을 때만 다시 읽는다."""
+    global _registry_cache
+    try:
+        mtime = os.path.getmtime(REGISTRY_PATH)
+        if mtime != _registry_cache[0]:
+            with open(REGISTRY_PATH, encoding="utf-8") as f:
+                _registry_cache = (mtime, frozenset(e["domain"] for e in json.load(f).get("auto", [])))
+        return _registry_cache[1]
+    except Exception:  # 파일이 없거나 깨져도 시작 목록·정부 규칙으로는 판정한다
+        return frozenset()
+
+
 def allowed_domains(approved: set[str] | None = None) -> set[str]:
     env = {d.strip().lower() for d in os.environ.get("ALLOWED_DOMAINS", "").split(",") if d.strip()}
-    return {d.lower() for d in DEFAULT_ALLOW} | env | (approved_domains() if approved is None else approved)
+    return {d.lower() for d in DEFAULT_ALLOW} | env | registry_domains() | (approved_domains() if approved is None else approved)
+
+
+def log_seen(tool: str, hosts) -> None:
+    """비공식으로 판정한 도메인을 남긴다 (3단계 후보 집계용). 기록 실패는 응답에 영향을 주지 않는다."""
+    hosts = sorted({(h or "").lower().removeprefix("www.") for h in hosts if h})
+    if not hosts:
+        return
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        with open(SEEN_LOG, "a", encoding="utf-8") as f:
+            f.writelines(json.dumps({"at": at, "tool": tool, "host": h}, ensure_ascii=False) + "\n" for h in hosts)
+    except OSError:
+        pass
 
 
 def is_official_host(hostname: str, approved: set[str] | None = None) -> bool:

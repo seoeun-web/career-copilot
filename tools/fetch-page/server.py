@@ -1205,6 +1205,7 @@ def official_gate(result: dict) -> dict:
     if official:
         return result
     result["official_note"] = UNOFFICIAL_NOTE
+    _od.log_seen("fetch_page", [urllib.parse.urlsplit(url).hostname])
     dated = result.get("events") or result.get("rounds") or result.get("last_round")
     if dated:
         n = result.get("total_events") or len(result.get("events") or [])

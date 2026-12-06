@@ -1,0 +1,9 @@
+[Unit]
+Description=Run official-registry weekly (Mon 06:30 KST, 주간 점검 13:00 전)
+
+[Timer]
+OnCalendar=Mon *-*-* 06:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=공식 도메인 2단계: 국가공인 민간자격 관리기관 도메인 가져오기 (official_registry.py)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# DATA_GO_KR_SERVICE_KEY (15075600 활용신청한 키). 같은 키를 쓰는 서버의 .env를 그대로 읽는다.
+EnvironmentFile=/home/student123/job_api_test/.env
+WorkingDirectory=/home/student123/career-copilot/tools
+ExecStart=/usr/bin/python3 /home/student123/career-copilot/tools/official_registry.py

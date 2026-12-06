@@ -4,6 +4,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import tempfile  # noqa: E402
+os.environ["OFFICIAL_DATA_DIR"] = tempfile.mkdtemp(prefix="od-")  # 실제 data/에 기록하지 않게
 import server  # noqa: E402
 
 server._od.approved_domains = lambda: set()  # 보관함 DB 없이 시작 목록·정부 규칙만으로
@@ -48,3 +50,15 @@ assert [i["도메인"] for i in r["results"]] == ["aws.amazon.com", "someblog.ex
 assert [i["공식"] for i in r["results"]] == [True, False] and "공식_안내" in r, r  # aws.amazon.com은 공식, 블로그는 비공식
 assert server.web_search_global("  ")["success"] is False
 print("global OK")
+
+# 3단계 집계: web·global 검색의 비공식 도메인만 기록, 블로그 검색은 기록 안 함
+import json as _j  # noqa: E402
+import official_domains as _od  # noqa: E402
+server.mark_official({"kind": "blog", "results": [{"도메인": "x.example.com", "링크": "https://x.example.com"}]})
+server.mark_official({"kind": "web", "results": [{"도메인": "www.y.example.com", "링크": "https://y.example.com"}, {"도메인": "q-net.or.kr", "링크": "https://q-net.or.kr"}]})
+seen = [_j.loads(l) for l in open(_od.SEEN_LOG)]
+assert [(r["tool"], r["host"]) for r in seen][-1:] == [("naver_search", "y.example.com")] and "x.example.com" not in str(seen), seen
+# 2단계 목록 파일이 있으면 공식으로 본다
+_j.dump({"auto": [{"domain": "z.or.kr"}]}, open(_od.REGISTRY_PATH, "w"))
+assert _od.is_official_host("exam.z.or.kr", set())
+print("seen/registry OK")

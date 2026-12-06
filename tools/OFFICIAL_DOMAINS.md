@@ -18,35 +18,20 @@ aws.amazon.com, cloud.google.com, learn.microsoft.com, pmi.org, cfainstitute.org
 ## 1단계 (적용됨)
 정부 도메인 규칙을 코드로, 시작 목록에 국시원·한국산업인력공단·한국청소년활동진흥원·금융투자협회 추가.
 
-## 2단계 (설계): 공식 도메인을 공공데이터에서 주기적으로 가져오기
+## 2단계 (구현, 활용신청 승인 대기): 국가공인 민간자격 관리기관 도메인 자동 반영
+- `official_registry.py`: 한국직업능력연구원_민간자격등록정보(data.go.kr 15075600, odcloud, 키 `DATA_GO_KR_SERVICE_KEY`)의
+  가장 최신 데이터셋을 가져와 **공인여부=공인 + 현재상태=유효**인 자격의 `기관홈페이지` 도메인만 `data/official_registry.json`의 `auto`에 넣는다.
+  `official_domains.allowed_domains()`가 이 목록을 읽는다(파일이 바뀌면 다시 읽음).
+- 공인 아닌 등록 민간자격의 도메인은 `candidates`에만 둔다(3단계 판단 근거).
+- 누구나 하위 페이지를 만들 수 있는 도메인(`OPEN_HOSTS`: naver.com·google.com·blogspot.com 등)은 넣지 않고 `skipped_open_hosts`에 남긴다.
+- 반영할 때마다 추가·제외 도메인을 `data/official_registry_log.jsonl`에 남긴다. 결과가 0개면 기존 목록을 지우지 않고 멈춘다.
+- 주 1회: `systemd/official-registry.timer` (월 06:30). 승인 뒤 실제 응답으로 칸 이름을 확인하고 켠다.
+- 큐넷 API·국가자격 종목 목록 CSV에는 시행기관 홈페이지 칸이 없어 쓰지 않는다(큐넷 국가자격은 q-net.or.kr로 이미 공식).
 
-| 출처 | 형태 | 키 | 갱신 | 쓸 항목 |
-|---|---|---|---|---|
-| 한국직업능력연구원_민간자격등록정보 (data.go.kr 15075600, 원천 pqi.or.kr) | CSV 파일 | 없음 (파일 내려받기) | 반기 (6/30·12/31 기준) | `현재상태`, `자격관리기관`, `기관홈페이지`, `공인여부` |
-| 한국산업인력공단_국가자격 종목 목록 (data.go.kr 15082998) | CSV 파일 | 없음 | 연간 | `자격구분명`, `계열명`, `종목명` (시행기관 열 **없음**) |
-| 큐넷 Open API (종목 목록·종목 정보, 이미 쓰는 키) | REST | 있음 (공공데이터포털 serviceKey) | 수시 | 시행기관·홈페이지 항목 **없음** |
-
-방법
-1. 민간자격: CSV를 반기마다 내려받아 `현재상태=등록`인 행의 `기관홈페이지`에서 base domain을 뽑는다.
-   블로그·카페·쇼핑몰 주소(blog.naver.com, cafe.*, smartstore 등)와 `config/denylist.txt`는 버린다.
-   공인 민간자격(`공인여부=Y`)은 바로 목록 후보, 비공인은 "자격명 ↔ 도메인" 연결만 저장해 3단계 판단 근거로 쓴다.
-   결과는 `config/official_registry.json`(도메인, 기관명, 자격명, 출처, 기준일)로 커밋 → PR로 사람이 확인 후 합친다.
-2. 국가자격: 시행기관 홈페이지를 주는 API·파일을 찾지 못했다. 국가기술자격과 큐넷 국가전문자격은
-   한국산업인력공단(q-net.or.kr) 시행이라 이미 목록에 있다. 그 밖의 국가자격 시행기관(국시원처럼 별도 기관)은
-   수가 적어(수십 곳) 사람이 관리하는 표로 두고, 큐넷 종목 상세 페이지의 시행기관 문구와 반기마다 대조만 한다.
-3. 필요한 것: 공공데이터포털 파일 내려받기는 키가 필요 없다. 주기 실행은 기존 systemd 타이머 방식(주 1회 확인,
-   파일 수정일이 바뀌었을 때만 처리).
-
-## 3단계 (설계): 자주 나오는 비공식 도메인을 후보로 모아 PR
-
-1. 모으기: 주간 점검이 지난 7일의 (a) `unofficial_dates.jsonl`, (b) 점검 질문 답의 도구 기록 중 `공식=false`
-   도메인을 센다. 3회 이상 나온 도메인만 후보.
-2. 판단 근거 붙이기 (사람이 정하게, 자동 승인은 하지 않는다):
-   2단계 registry에 있는지(기관명·자격명), 정부·공공 도메인 형태(`.or.kr`·`.re.kr`)인지, HTTPS 인증서,
-   나온 질문의 시험명. 대학·병원·수험정보·블로그로 보이면 "비추천"으로 표시.
-3. 올리기: 후보 표를 `official_domains.py`의 `DEFAULT_ALLOW`에 더하는 PR(추천)과 표만 담은 본문으로 만든다.
-   지금 `WC_GH_TOKEN`은 Issues 읽기·쓰기만 있고 데이터 PR은 첫 4주 꺼져 있으므로, 그 동안은 같은 내용을
-   이슈로 올리고(라벨 `official-candidate`), PR 권한(Contents·Pull requests 쓰기)을 줄 때 PR로 바꾼다.
+## 3단계 (구현): 자주 나오는 비공식 도메인을 이슈로
+- fetch_page(비공식 판정), naver_search(kind=web), web_search_global의 `공식=false` 도메인을 `data/unofficial_hosts.jsonl`에 남긴다.
+- 주간 점검(검수자)이 최근 7일을 세어, 공식 목록에 없고 3회 이상 나온 도메인을 출처(도구별 횟수)와 민간자격 명단 정보와 함께
+  이슈로 올린다(라벨 `official-candidate`, 주마다 한 이슈). 자동 반영은 하지 않고, 사람이 `DEFAULT_ALLOW` PR로 넣는다.
 
 ## 정리가 필요한 기존 기능
 `approve_domain.py --auto`(fetch-page-official.service, 매일 schedule-watch 뒤)는 `official_score`(내용 점수)와

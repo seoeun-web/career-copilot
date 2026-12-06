@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 
+os.environ["OFFICIAL_DATA_DIR"] = tempfile.mkdtemp(prefix="fp-od-")
 os.environ["SCHEDULE_CACHE_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="fp-sections-"), "c.db")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import server  # noqa: E402
