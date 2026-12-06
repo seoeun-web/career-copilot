@@ -42,6 +42,7 @@ assert len(secs) == 2 and sum(len(s["text"]) for s in secs) <= server.SECTIONS_T
 # 입력 검사: url·제목 필요, https만, 다른 사이트로 넘어가지 않음
 assert server.read_sections("", ["응시자격"])["success"] is False
 assert "1~5개" in server.read_sections("https://www.q-net.or.kr/x", [" ", ""])["message"]
+assert "1~5개" in server.read_sections("https://www.q-net.or.kr/x", [{"keywords": ["변경"]}, {"title": " "}])["message"]
 assert "https" in server.read_sections("http://www.q-net.or.kr/x", ["응시자격"])["message"]
 
 
@@ -69,6 +70,10 @@ server._documents.extract_document = lambda body: ("pdf", "2027년도 시행계�
 r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["서류심사", "응시자격"])
 assert r["상태"] == "읽음" and r["method"] == "pdf" and not r["missing"], r
 assert r["sections"][0]["keyword"] == "서류심사" and "서류심사" in r["sections"][0]["text"], r["sections"]
+# 객체 배열로 와도 같은 결과 (Dify 모델이 [{"title": …, "keywords": […]}] 로 보낸 실제 사례)
+r2 = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf",
+                          [{"title": "서류심사", "keywords": ["2급"]}, {"keyword": "응시자격"}, "서류심사"])
+assert [s["keyword"] for s in r2["sections"]] == [s["keyword"] for s in r["sections"]] and not r2["missing"], r2
 server._documents.extract_document = lambda body: ("pdf", None, True)
 r = server.read_sections("https://www.q-net.or.kr/notice/2027_plan.pdf", ["응시자격"])
 assert r["상태"] == "읽을 수 없음" and "이미지" in r["message"], r

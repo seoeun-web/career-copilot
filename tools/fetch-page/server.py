@@ -2377,7 +2377,9 @@ def find_sections(text: str, keywords: list[str]) -> tuple[list[dict], list[str]
 
 def read_sections(url: str, keywords: list) -> dict:
     """url 한 페이지에서 keywords 제목의 본문. HTML은 정적 → (제목이 없거나 너무 짧으면) 헤드리스 순."""
-    kws = list(dict.fromkeys(k.strip() for k in keywords or [] if isinstance(k, str) and k.strip()))[:MAX_SECTIONS]
+    # 모델이 [{"title": "변경", "keywords": [...]}] 처럼 객체로 보내기도 한다 → 제목(title, 없으면 keyword·name)만 쓴다
+    keywords = [k.get("title") or k.get("keyword") or k.get("name") if isinstance(k, dict) else k for k in keywords or []]
+    kws = list(dict.fromkeys(k.strip() for k in keywords if isinstance(k, str) and k.strip()))[:MAX_SECTIONS]
     if not url:
         return _fail("sections를 쓸 때는 url이 필요합니다 (공고문·안내 페이지 주소)")
     if not kws:
