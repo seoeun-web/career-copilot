@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal local demo server that wraps a Dify Chatflow app.
 
-- Serves only index.html, calendar.js and the mascot SVGs (STATIC_FILES) on 127.0.0.1.
+- Serves only index.html, calendar.js and the mascot images (STATIC_FILES) on 127.0.0.1.
 - GET  /api/health  -> {"ok": true, "key_set": bool}
 - POST /api/chat    -> proxies to Dify's /chat-messages endpoint in
                        streaming mode and relays the SSE bytes straight
@@ -25,7 +25,7 @@ PORT = int(os.environ.get("PORT", "8080"))
 
 STATIC_FILES = {"index.html", "calendar.js"} | {
     f"assets/mascot/{n}.svg" for n in ("greet", "alert", "thinking", "sleepy", "avatar")
-}
+} | {"assets/mascot/cat-mascot.png", "assets/mascot/cat-head.png"}
 HOST = "127.0.0.1"  # local demo only — never reachable from the network
 
 CONTENT_TYPES = {
@@ -34,6 +34,7 @@ CONTENT_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".png": "image/png",
 }
 
 

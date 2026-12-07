@@ -559,7 +559,7 @@
 
   /* ---------- redesign 2026-11-12 (FIGMA_RULES.md) ---------- */
   /* Flat: no shadows or gradients. The one exception is the today line's glow (below). */
-  *, *::before, *::after { box-shadow: none !important; animation: none !important; transition: none !important; }
+  /* 2026-12-08: motion and soft depth are back (see the refresh block at the end); reduced motion still turns all of it off. */
   /* Motion is only the today line drawing in and the input cursor blinking; the mascot SVGs animate inside their own files. */
   .mono, kbd, code.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .dim { color: var(--text-muted); font-weight: 400; }
@@ -790,17 +790,145 @@
   }
   @media (prefers-reduced-motion: reduce) { .tl-today, #composer:has(#queryInput:placeholder-shown) .cursor { animation: none !important; } }
 
-  /* 코파 stage (2026-12-08): spring-driven float / tilt / squish + status glow, all from JS (no CSS animation, which the flat rules switch off).
-     The glow is the second allowed soft light after the today line; violet only, it says "the agent is working". */
-  .copa { position: relative; display: inline-grid; place-items: center; perspective: 600px; touch-action: manipulation; }
-  .copa-glow { position: absolute; inset: 8%; border-radius: 50%; background: var(--accent); filter: blur(22px); opacity: 0; pointer-events: none; }
-  .copa-body { position: relative; display: block; will-change: transform; transform-style: preserve-3d; cursor: pointer; user-select: none; -webkit-user-drag: none; }
-  .copa-body .mascot { pointer-events: none; }
-  .chat-head .copa { width: 30px; height: 30px; margin-right: 2px; }
-  .chat-head .copa .mascot { width: 30px; }
-  .chat-head .copa-glow { filter: blur(9px); inset: 0; }
+
+  /* ================= refresh 2026-12-08: glass cat =================
+     Palette comes from the mascot: matte black ink, glass cyan, a mint glow. Paper stays neutral (not cream).
+     One spring curve (stiffness 260 / damping 20) for every motion that answers the user; the only unprompted motion is the cat. */
+  :root {
+    --bg: #F7F8F6; --panel: #FFFFFF; --line: #E4E8E6; --text: #17191D; --text-muted: #5B636B;
+    --accent: #0A7285; --accent-14: color-mix(in srgb, #0A7285 10%, transparent);
+    --glow: #4FE3C9; --violet: #8B7CF6; --glass: #E6F2F2;
+    --open: #13804B; --urgent: #C9264F;
+    --accent-ink: #FFFFFF; --bar-ink: #FFFFFF;
+    --mono: "Wanted Sans Variable", "Wanted Sans", -apple-system, sans-serif;
+    --r: 10px; --r-lg: 14px; --r-xl: 20px; --panel-r: 16px;
+    --spring: linear(0,0.036,0.236,0.497,0.734,0.910,1.018,1.069,1.081,1.070,1.050,1.029,1.013,1.002,0.996,0.994,0.994,0.995,0.997,0.998,1,1,1,1.001,1,1);
+    --raise: 0 1px 1px rgba(23,25,29,.03), 0 12px 32px -14px rgba(10,60,70,.22);
+  }
+  body { font-size: 15px; letter-spacing: -0.012em; }
+  ::selection { background: color-mix(in srgb, var(--glow) 45%, transparent); }
+  .mono, kbd, code.mono, .tl-dd, .goal .st, .goal .dt, .resp-time, .pill, .date-tile { font-variant-numeric: tabular-nums; letter-spacing: 0; }
+
+  /* the cat: full body everywhere except the small head spots */
+  .mascot { image-rendering: auto; user-select: none; -webkit-user-drag: none; }
+  .mascot-sleepy { filter: saturate(.4); opacity: .7; }
+  .mascot-alert { transform: rotate(-4deg); }
+  .mascot-thinking { transform-origin: 50% 90%; animation: cat-sway 1.6s ease-in-out infinite; }
+  @keyframes cat-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+  .empty .mascot, .h-empty .mascot { width: 56px; }
+  .loading-line .mascot, .note-err .mascot { width: 30px; }
+  .tl-alert .mascot { width: 44px; }
+  .page-head .mascot-greet { width: 64px; }
+
+  /* header */
+  .topbar { background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); padding: 20px 32px 14px; }
+  .logo { width: 32px; height: 32px; background: none; border-radius: 0; display: grid; place-items: center; }
+  .logo img { width: 32px; height: 32px; display: block; }
+  .brand-name { font-size: 16px; font-weight: 750; letter-spacing: -0.03em; }
+  .menu-list .nav-item, .nav-item { border-radius: 999px; font-size: 14px; color: var(--text-muted); transition: background-color .2s, color .2s, transform .5s var(--spring); }
+  .nav-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
+  .menu-list .nav-item[aria-current="page"], .nav-item[aria-current="page"] { background: var(--panel); color: var(--text); font-weight: 650; box-shadow: 0 0 0 1px var(--line), 0 2px 6px -2px rgba(23,25,29,.08); }
+  .nav-item:active { transform: scale(.95); }
+  .agent-toggle { border: 0; border-radius: 999px; background: var(--text); color: #fff; padding: 0 10px 0 14px; font-weight: 650; transition: transform .5s var(--spring), background-color .2s; }
+  .agent-toggle:hover { background: #2A2D33; }
+  .agent-toggle:active { transform: scale(.95); }
+  .agent-toggle kbd { color: #C9CED2; border-color: #3A3E45; }
+  .agent-toggle[aria-expanded="true"] { background: var(--accent); }
+  kbd { border-radius: 6px; }
+
+  /* buttons, pills, surfaces */
+  .btn { border-radius: 999px; font-weight: 600; transition: transform .5s var(--spring), background-color .2s, border-color .2s; }
+  .btn:active, .link-btn:active, .key-btn:active, #sendBtn.send:active { transform: scale(.94); }
+  .btn.primary, .btn.primary:hover { background: var(--text); border-color: var(--text); color: #fff; }
+  .btn.primary:hover { background: #2A2D33; }
+  .btn:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+  .pill { border-radius: 999px; padding-inline: 8px; }
+  .pill.soon { background: color-mix(in srgb, var(--urgent) 8%, transparent); border-color: transparent; }
+  .panel, .settings-list, .card, .prompt, .tl-panel { border-radius: var(--panel-r); border: 1px solid var(--line); }
+  a.card:hover, .card.clickable:hover { outline: 0; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); transform: translateY(-2px); transition: transform .5s var(--spring), border-color .2s; }
+  .date-tile { border-radius: 10px; background: var(--glass); }
+  .empty.boxed { border-radius: var(--panel-r); }
+  .tl-bar { border-radius: 999px; }
+  .tl-today { background: var(--accent); box-shadow: 0 0 10px 1px color-mix(in srgb, var(--glow) 70%, transparent) !important; }
+  .tab { transition: color .2s; }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+  .ichip { border-radius: 999px; transition: transform .5s var(--spring); }
+  .ichip:active { transform: scale(.95); }
+  .ichip[data-active="true"] { border-color: transparent; background: var(--glass); }
+  .h-sugg:hover { background: var(--glass); }
+
+  /* views: a short spring rise when you switch pages */
+  .view:not([hidden]) { animation: rise .6s var(--spring) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+  /* agent panel */
+  .chat-panel { background: var(--panel); border-left: 1px solid var(--line); }
+  body:not(.home-mode) .chat-panel:not([hidden]) { animation: panel-in .7s var(--spring) both; box-shadow: -24px 0 48px -32px rgba(10,60,70,.25); }
+  @keyframes panel-in { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .chat-head h2 { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+  .key-btn { border-radius: 999px; padding: 1px 8px; }
+  .turn { animation: rise .55s var(--spring) both; }
+  .turn.user .bubble { background: var(--text); color: #fff; border-radius: 18px 18px 6px 18px; padding: 10px 15px; }
+  .assist-row { gap: 8px; }
+  .avatar, .avatar .mascot { width: 26px; }
+  .avatar .av-head { width: 28px; height: 28px; transform-origin: 50% 85%; }
+  .avatar.thinking .av-head { animation: head-tilt 1.2s ease-in-out infinite; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--glow) 80%, transparent)); }
+  @keyframes head-tilt { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg); } }
+  .agent-tag { font-size: 12.5px; font-weight: 650; color: var(--text); }
+  .bubble.thinking-text, .chip:not(.done):not(.error) .chip-head {
+    background: linear-gradient(90deg, var(--text-muted) 0 35%, var(--accent) 50%, var(--text-muted) 65% 100%) 0 0 / 300% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.8s linear infinite; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  .chip { border: 0; border-radius: 12px; background: color-mix(in srgb, var(--glass) 70%, var(--bg)); padding: 9px 12px; font-size: 12.5px; animation: rise .5s var(--spring) both; }
+  .chip.done, .chip.error { background: var(--bg); }
+  .bubble.md code { background: var(--glass); border-radius: 6px; padding: 1px 5px; }
+  .tbl-wrap { border-radius: 12px; border: 1px solid var(--line); }
+  .bubble.error, .chat-panel .turn.assistant .bubble.error { border-radius: 12px; padding: 8px 12px; margin-top: 6px; }
+  #queryInput:focus-visible { outline: 0 !important; }
+  .chat-prompts .prompt { border-radius: 999px; background: var(--panel); border: 1px solid var(--line); padding: 6px 13px; transition: transform .5s var(--spring), border-color .2s, background-color .2s; }
+  .chat-prompts .prompt:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--panel); transform: translateY(-2px); }
+  .chat-prompts .prompt:active { transform: scale(.95); }
+  .chat-prompts .prompt-t { font-size: 13px; color: var(--text); }
+  .chat-panel #composer { border-radius: 16px; background: var(--panel); border: 1px solid var(--line); transition: border-color .2s, box-shadow .3s; }
+  #composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 22%, transparent); }
+  .chat-panel #queryInput, body.home-mode .chat-panel #queryInput { font-family: inherit; font-size: 14.5px; }
+  .prompt-sym, .cursor, #composer:has(#queryInput:placeholder-shown) .cursor { display: none; }
+  #queryInput:placeholder-shown { caret-color: var(--accent); }
+  #sendBtn.send { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--text); color: #fff; display: grid; place-items: center; font-size: 15px; line-height: 1; transition: transform .5s var(--spring), background-color .2s; }
+  #sendBtn.send:hover { background: var(--accent); color: #fff; }
+  .send[disabled] { opacity: .35; }
+
+  /* 홈: the cat on stage, then the question, then the composer */
+  body.home-mode .chat-panel { background: radial-gradient(60% 40% at 50% 30%, color-mix(in srgb, var(--glow) 10%, transparent), transparent 70%), var(--bg); }
+  body.home-mode .welcome .avatar, body.home-mode .welcome .avatar .mascot { width: 132px; }
+  body.home-mode .welcome h2 { font-size: 40px; font-weight: 750; letter-spacing: -0.045em; line-height: 1.15; margin: 18px 0 6px; }
+  body.home-mode .chat-panel #composer { min-height: 120px; border-radius: 24px; padding: 18px 64px 18px 20px; box-shadow: var(--raise); }
+  body.home-mode #composer:focus-within { box-shadow: var(--raise), 0 0 0 4px color-mix(in srgb, var(--glow) 22%, transparent); }
+  body.home-mode #sendBtn.send { right: 14px; bottom: 14px; width: 36px; height: 36px; padding: 0; line-height: 1; }
+  body.home-mode .chat-panel #queryInput { font-size: 16px; }
+  .welcome .copa { animation: cat-enter 1.1s var(--spring) both; }
+  .welcome h2 { animation: rise .7s .15s var(--spring) both; }
+  body.home-mode .chat-panel:has(#chatLog > .welcome) .chat-foot { animation: rise .7s .25s var(--spring) both; }
+  @keyframes cat-enter { from { opacity: 0; transform: translateY(-28px) scale(.82); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+  @media (max-width: 760px) { body.home-mode .welcome h2 { font-size: 28px; } body.home-mode .welcome .avatar, body.home-mode .welcome .avatar .mascot { width: 104px; } }
+
+  /* 코파 stage: spring float / tilt / squish from JS; glow layers behind */
+  .copa { position: relative; display: inline-grid; place-items: center; perspective: 700px; touch-action: manipulation; }
+  .copa-glow, .copa-pulse { position: absolute; border-radius: 50%; pointer-events: none; opacity: 0; }
+  .copa-glow { inset: 18% 4% 0; background: radial-gradient(closest-side, color-mix(in srgb, var(--glow) 80%, transparent), transparent); filter: blur(18px); }
+  .copa-pulse { inset: 6% -6% -4%; background: conic-gradient(from 0deg, #5BD8F0, var(--violet), var(--glow), #5BD8F0); filter: blur(30px); }
+  .copa-body { position: relative; display: block; will-change: transform; transform-style: preserve-3d; cursor: pointer; user-select: none; }
+  .copa-body .mascot { pointer-events: none; filter: drop-shadow(0 18px 18px rgba(10,40,50,.18)); }
+  .chat-head .copa { width: 28px; height: 28px; margin-right: 2px; }
+  .chat-head .copa .av-head { width: 28px; height: 28px; filter: none; }
+  .chat-head .copa-glow, .chat-head .copa-pulse { inset: -4px; filter: blur(7px); }
   body.home-mode .chat-head .copa { margin-right: auto; }
   body.home-mode .chat-panel:has(#chatLog > .welcome) .chat-head .copa { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .bubble.thinking-text, .chip:not(.done):not(.error) .chip-head { color: var(--text-muted); background: none; }
+  }
 </style>
 </head>
 <body>
@@ -825,7 +953,7 @@
 <div class="app">
   <div class="main">
     <header class="topbar">
-      <div class="brand"><span class="logo" aria-hidden="true">›_</span><span class="brand-name">커리어 코파일럿</span></div>
+      <div class="brand"><span class="logo" aria-hidden="true"><img src="assets/mascot/cat-head.png" alt="" draggable="false"></span><span class="brand-name">커리어 코파일럿</span></div>
         <nav class="menu-list" id="menu" aria-label="주 메뉴">
           <button class="nav-item" type="button" data-nav="home"><svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>홈</button>
           <button class="nav-item" type="button" data-nav="overview"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg>대시보드</button>
@@ -969,7 +1097,7 @@
 <!-- Agent panel: docked on the right from 1024px, a drawer over the page below that -->
 <aside class="chat-panel" id="chatPanel" aria-label="커리어 에이전트" hidden>
   <div class="chat-head">
-    <span id="headCopa"><img class="mascot" src="assets/mascot/avatar.svg" alt="" aria-hidden="true"></span>
+    <span id="headCopa"><img class="mascot av-head" src="assets/mascot/cat-head.png" alt="" aria-hidden="true" draggable="false"></span>
     <span class="dot ok" id="agentDot" aria-hidden="true"></span>
     <h2>커리어 에이전트</h2><span class="mono dim" id="agentState">online</span>
     <button id="newChatBtn" class="btn sm ghost" type="button">새 대화</button>
@@ -984,7 +1112,7 @@
       <span class="prompt-sym" aria-hidden="true">›</span><span class="cursor" aria-hidden="true"></span>
       <label class="sr-only" for="queryInput">메시지</label>
       <textarea id="queryInput" placeholder="시험 일정이나 훈련과정을 물어보세요" rows="1"></textarea>
-      <button id="sendBtn" class="send" type="submit" aria-label="보내기">⏎</button>
+      <button id="sendBtn" class="send" type="submit" aria-label="보내기"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
     </form>
   </div>
 </aside>
@@ -999,10 +1127,10 @@
   function spring(v) { return { x: v, v: 0, to: v }; }
   function step(s, dt) { const a = -K * (s.x - s.to) - C * s.v; s.v += a * dt; s.x += s.v * dt; }
   const STATUS = {
-    idle:       { scale: 1,    glow: 0.16, pulse: 0,    hop: 0 },
-    listening:  { scale: 1.04, glow: 0.24, pulse: 0,    hop: 0 },
-    thinking:   { scale: 1.05, glow: 0.34, pulse: 0.22, hop: 1 },
-    responding: { scale: 1,    glow: 0.42, pulse: 0,    hop: 0 },
+    idle:       { scale: 1,    glow: 0.35, pulse: 0, hop: 0 },
+    listening:  { scale: 1.04, glow: 0.5,  pulse: 0, hop: 0 },
+    thinking:   { scale: 1.05, glow: 0.3,  pulse: 1, hop: 1 },
+    responding: { scale: 1,    glow: 0.75, pulse: 0, hop: 0 },
   };
   let status = "idle";
   const stages = new Set();
@@ -1013,10 +1141,11 @@
     opts = opts || {};
     const wrap = document.createElement("span"); wrap.className = "copa"; wrap.setAttribute("aria-hidden", "true");
     const glow = document.createElement("span"); glow.className = "copa-glow";
+    const pulse = document.createElement("span"); pulse.className = "copa-pulse";
     const body = document.createElement("span"); body.className = "copa-body";
     while (host.firstChild) body.appendChild(host.firstChild);
-    wrap.append(glow, body); host.appendChild(wrap);
-    const st = { wrap, glow, body, tilt: opts.tilt !== false, amp: opts.amp ?? 5, phase: Math.random() * 6,
+    wrap.append(glow, pulse, body); host.appendChild(wrap);
+    const st = { wrap, glow, pulse, pl: spring(0), body, tilt: opts.tilt !== false, amp: opts.amp ?? 5, phase: Math.random() * 6,
       sc: spring(STATUS[status].scale), press: spring(1), rx: spring(0), ry: spring(0), y: spring(0), gl: spring(0) };
     body.addEventListener("pointerdown", () => { st.press.to = 0.92; });
     const up = () => { if (st.press.to !== 1) { st.press.to = 1; st.press.v += 2.5; } };
@@ -1046,15 +1175,18 @@
       }
       // float: breathing bob; thinking adds a small springy hop every ~1.2s
       st.y.to = Math.sin(t * 1.6 + st.phase) * st.amp + (S.hop ? -Math.max(0, Math.sin(t * 5.2)) * st.amp * 0.8 : 0);
-      st.gl.to = S.glow + (S.pulse ? (Math.sin(t * 3.4) * 0.5 + 0.5) * S.pulse : 0);
+      st.gl.to = S.glow;
+      st.pl.to = S.pulse ? 0.25 + (Math.sin(t * 3.4) * 0.5 + 0.5) * 0.6 : 0;
       // integrate in 1/120s substeps so the stiff spring stays stable on slow frames
       for (let left = dt; left > 0; left -= 1 / 120) {
         const h = Math.min(left, 1 / 120);
-        step(st.sc, h); step(st.press, h); step(st.rx, h); step(st.ry, h); step(st.y, h); step(st.gl, h);
+        step(st.sc, h); step(st.press, h); step(st.rx, h); step(st.ry, h); step(st.y, h); step(st.gl, h); step(st.pl, h);
       }
       st.body.style.transform = "translateY(" + st.y.x.toFixed(2) + "px) rotateX(" + st.rx.x.toFixed(2) + "deg) rotateY(" +
         st.ry.x.toFixed(2) + "deg) scale(" + (st.sc.x * st.press.x).toFixed(4) + ")";
       st.glow.style.opacity = Math.max(0, st.gl.x).toFixed(3);
+      st.pulse.style.opacity = Math.max(0, st.pl.x).toFixed(3);
+      st.pulse.style.transform = "rotate(" + (t * 40 % 360).toFixed(1) + "deg) scale(" + (1 + st.pl.x * 0.12).toFixed(3) + ")";
     });
     if (stages.size && !document.hidden) raf = requestAnimationFrame(frame);
   }
@@ -1081,15 +1213,15 @@
   const debugPanel = document.getElementById("debugPanel");
   const SPARK = '<svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>';
   // 코파 (Copa), assets/mascot/*.svg. Decorative only — alt="" + aria-hidden; the sentence beside it carries the meaning.
+  // 2026-12-08: one glass-and-black cat for every state; the state is a class (CSS tilts, dims or droops it).
   const MASCOT = { lively: "greet", greet: "greet", thinking: "thinking", droop: "alert", alert: "alert", sleepy: "sleepy", "": "sleepy" };
   function mascot(state) {
     const s = MASCOT[state || ""] || "sleepy";
-    return '<img class="mascot mascot-' + s + '" src="assets/mascot/' + s + '.svg" alt="" aria-hidden="true">';
+    return '<img class="mascot mascot-' + s + '" src="assets/mascot/cat-mascot.png" alt="" aria-hidden="true" draggable="false">';
   }
   function catSvg(state) { return mascot(state); }
   // Chat avatar: the simplified head (goggles + eyes); swaps to the thinking face while .avatar.thinking.
-  const AVATAR = '<img class="mascot av-idle" src="assets/mascot/avatar.svg" alt="" aria-hidden="true">' +
-    '<img class="mascot av-think" src="assets/mascot/thinking.svg" alt="" aria-hidden="true">';
+  const AVATAR = '<img class="mascot av-head" src="assets/mascot/cat-head.png" alt="" aria-hidden="true" draggable="false">';
   window.catSvg = catSvg;
   document.querySelectorAll("[data-cat]").forEach((el) => { el.innerHTML = catSvg(el.dataset.cat); });
 
