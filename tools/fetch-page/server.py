@@ -1197,6 +1197,28 @@ def is_verified_official(hostname: str) -> bool:
     return _od.host_in(hostname, GOV_DOMAINS) or is_domain_allowed(hostname, get_allowed_domains())
 
 
+ROW_KEEP_CHARS = 200  # 이보다 긴 row(큐넷 회차별 종목 전체 목록 등)만 줄인다
+_ROW_HEAD = re.compile(r"^\s*(\d{4}\s*년\s*/?\s*제?\s*\d+\s*회)")
+
+
+def trim_rows(result: dict, exam_name: str | None) -> dict:
+    """모델에게 보낼 때만: exam_name이 있으면 긴 row(회차별 종목 전체 목록)에서 그 종목 이름만 남긴다.
+    예: '2026년/ 제3회 경영 : 사회조사분석사1급,...(수천 자)' → '2026년/ 제3회 … 정보처리기사 (종목 목록 1234자 생략)'.
+    목록에 그 종목이 없으면 '없음'으로 남겨 그 회차에 시행하지 않는다는 정보는 지킨다. 캐시·학습에는 손대지 않는다."""
+    key = re.sub(r"\s+", "", exam_name or "")
+    if not key or not isinstance(result, dict):
+        return result
+    for e in result.get("events") or []:
+        row = e.get("row") if isinstance(e, dict) else None
+        if not isinstance(row, str) or len(row) <= ROW_KEEP_CHARS:
+            continue
+        head = (m.group(1) if (m := _ROW_HEAD.match(row)) else row[:30]).strip()
+        # shortcut: 글자 포함으로만 본다(목록에 분야명이 붙어 나와 경계가 없음), 다른 종목명 안에 들어가는 이름이면 오판할 수 있다
+        found = f"{exam_name.strip()} {'포함' if key in re.sub(r'\s+', '', row) else '없음'}"
+        e["row"] = f"{head} … {found} (종목 목록 {len(row)}자 생략)"
+    return result
+
+
 def official_gate(result: dict) -> dict:
     """도구 응답 출구에서 공식 여부를 목록 기준으로만 정한다 (페이지 내용 점수 likely는 쓰지 않는다).
     비공식이면 날짜(events·rounds 등)를 비우고 이유를 적고, 주간 점검이 볼 수 있게 로그에 남긴다."""
@@ -3189,8 +3211,9 @@ class FetchHandler(BaseHTTPRequestHandler):
             self._send_json(200, official_gate(read_sections(data.get("url"), secs if isinstance(secs, list) else re.split(r"[,，、]", str(secs)))))
             return
         self._send_json(
-            200, official_gate(fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
-                                          search_rank=data.get("search_rank"), retry=data.get("retry") is True))
+            200, trim_rows(official_gate(fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
+                                          search_rank=data.get("search_rank"), retry=data.get("retry") is True)),
+                      data.get("exam_name"))
         )
 
     def log_message(self, fmt: str, *args) -> None:

@@ -525,6 +525,21 @@ def naver_multi_search(queries: list[str], kind: str, sort, days, client_id: str
     return response
 
 
+KEEP_ITEM = ("제목", "링크", "요약", "공식", "발행일")  # 발행일: 뉴스만 있음 (최신 여부 판단에 필요)
+KEEP_TOP = ("success", "kind", "총건수", "results", "공식_안내", "message", "error")
+
+
+def slim(result: dict) -> dict:
+    """모델에게 보낼 응답만 남긴다: 결과는 제목·링크·요약·공식(+뉴스 발행일). matched_query·검색어별 통계·도메인 등은 뺀다."""
+    if not isinstance(result, dict):
+        return result
+    out = {k: result[k] for k in KEEP_TOP if k in result}
+    if isinstance(result.get("results"), list):
+        out["results"] = [{k: it[k] for k in KEEP_ITEM if k in it} for it in result["results"]]
+        out.setdefault("총건수", len(out["results"]))
+    return out
+
+
 def _neg_date(iso: str | None) -> int:
     """Sort key: newest first (missing dates last)."""
     if not iso:
@@ -538,7 +553,9 @@ class SearchHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        # Dify API 도구는 application/json 응답을 JSON 메시지와 텍스트 메시지로 두 번 넘겨 모델이 같은 결과를 두 번 본다
+        # ("tool response: {...}.{...}"). 같은 JSON을 text/plain으로 보내 한 번만 전달되게 한다 (fetch_page /fetch/text와 같은 방법).
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -560,18 +577,18 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/search/global":
-            self._send_json(200, mark_official(web_search_global(data.get("query"), data.get("max_results", GLOBAL_DEFAULT_RESULTS))))
+            self._send_json(200, slim(mark_official(web_search_global(data.get("query"), data.get("max_results", GLOBAL_DEFAULT_RESULTS)))))
             return
         self._send_json(
             200,
-            mark_official(naver_search(
+            slim(mark_official(naver_search(
                 query=data.get("query"),
                 kind=data.get("kind", "web"),
                 display=data.get("display", DEFAULT_DISPLAY),
                 sort=data.get("sort"),
                 days=data.get("days"),
                 queries=data.get("queries"),
-            )),
+            ))),
         )
 
     def log_message(self, fmt: str, *args) -> None:

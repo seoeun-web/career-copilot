@@ -41,7 +41,7 @@ paths:
                     link (news: 언론사링크, plus near-duplicate titles), and
                     at most 15 returned. Hits found by more queries come
                     first; ties by best relevance rank (blog/web) or newest
-                    발행일 (news). Each result gets matched_query. Duplicate
+                    발행일 (news). Duplicate
                     phrasings are dropped. display is ignored (web fetches
                     30 per query).
                 kind:
@@ -76,76 +76,27 @@ paths:
             unsupported kind, missing credentials, Naver API error),
             `{"success": false, "message": "검색 실패: <reason>"}`.
           content:
-            application/json:
+            text/plain:
               schema:
                 type: object
                 properties:
                   success: { type: boolean }
                   query: { type: string, description: Single-query mode only. }
-                  queries:
-                    type: array
-                    items: { type: string }
-                    description: Multi-query mode only — the queries actually searched (deduplicated).
-                  검색어별:
-                    type: array
-                    description: >-
-                      Multi-query mode only — per query: 원본건수 (from
-                      Naver), 필터후건수 (after that kind's filters), 반환건수
-                      (how many returned results it found), and 오류 if that
-                      query alone failed (the others still count).
-                    items:
-                      type: object
-                      properties:
-                        query: { type: string }
-                        원본건수: { type: integer }
-                        필터후건수: { type: integer }
-                        반환건수: { type: integer }
-                        오류: { type: string }
-                  합친후건수:
-                    type: integer
-                    description: Multi-query mode only — distinct results after merging and dedup, before the 15 cap.
                   kind: { type: string }
-                  sort:
-                    type: string
-                    description: kind="news"/"blog" only — the sort actually used ("date" or "sim").
-                  days:
-                    type: integer
-                    description: kind="news"/"blog" only — the day window actually used.
-                  원본건수:
-                    type: integer
-                    description: Single-query kind="news"/"blog" only — how many Naver returned before filtering (up to 50).
-                  필터후건수:
-                    type: integer
-                    description: >-
-                      Single-query kind="news"/"blog" only — how many passed the
-                      filters before the 15-result cap. news: days window,
-                      excluded domains, keyword relevance, link/near-
-                      duplicate-title dedup. blog: days window only.
-                      총건수 is min(필터후건수, 15).
                   총건수: { type: integer }
+                  공식_안내: { type: string }
                   results:
                     type: array
                     items:
                       type: object
                       description: >-
-                        Always has 제목/링크/요약/도메인. kind="blog" adds
-                        작성일 (postdate, normalized to YYYY-MM-DD). kind="news" adds 발행일
-                        (normalized to YYYY-MM-DD) and 언론사링크
-                        (originallink, the publisher's own URL — 링크 may be
-                        a Naver-hosted copy).
+                        제목/링크/요약/공식만 돌려준다. kind="news"는 발행일(YYYY-MM-DD)도 있다.
                       properties:
                         제목: { type: string, description: "[ ] are replaced with 「 」 so the title is safe as a markdown link label." }
                         링크: { type: string }
                         요약: { type: string, description: "Cleaned description, capped at 80 chars (ends in … if cut)." }
-                        도메인: { type: string }
                         공식: { type: boolean, description: "시험 주관 기관·정부 도메인이면 true (official_domains.py 기준)" }
-                        작성일: { type: string, description: "blog only, YYYY-MM-DD" }
                         발행일: { type: string, description: "news only, YYYY-MM-DD" }
-                        언론사링크: { type: string, description: "news only" }
-                        matched_query:
-                          type: array
-                          items: { type: string }
-                          description: Multi-query mode only — every query that found this result, in request order.
                   message: { type: string }
         "400":
           description: Malformed request body.
@@ -178,7 +129,6 @@ paths:
                 type: object
                 properties:
                   success: { type: boolean }
-                  query: { type: string }
                   kind: { type: string, enum: [global] }
                   총건수: { type: integer }
                   공식_안내: { type: string }
@@ -190,6 +140,5 @@ paths:
                         제목: { type: string }
                         링크: { type: string }
                         요약: { type: string }
-                        도메인: { type: string }
                         공식: { type: boolean }
                   message: { type: string }
