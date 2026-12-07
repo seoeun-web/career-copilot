@@ -1866,7 +1866,7 @@ class _Explorer:
         self.widget_done = False
         # Step 0's outcome: None (no route), "ok", "unreadable" (a transient
         # read failure — the route must not be overwritten because of it),
-        # or "stale" (read fine, nothing usable — already deleted).
+        # or "no_upcoming" (read fine, no upcoming date — kept, explored again).
         self.learned_state: str | None = None
         self.skipped: str | None = None   # A: "board_post" when exploration was skipped
         self.stopped: str | None = None   # F: "time" when the budget ran out before a complete page
@@ -1962,6 +1962,18 @@ class _Explorer:
     def best_page(self) -> dict | None:
         scored = [p for p in self.pages if p.get("events")]
         return max(scored, key=lambda p: p["score"]) if scored else None
+
+    def is_schedule_info_page(self, rec: dict) -> bool:
+        """그 시험의 일정 안내 페이지나 공고 목록 페이지: 다가오는 일정이 없어도 학습 경로로 저장할 수 있다.
+        페이지 제목이나 이 페이지로 온 링크 글자에 '시험일정' 류 낱말, 또는 목록 주소에 공지 낱말."""
+        page = rec.get("page")
+        title = getattr(page, "page_title", "") or ""
+        via = self.candidates.get(rec.get("url", ""), {}).get("text", "")
+        if WIDGET_LINK_RE.search(title) or WIDGET_LINK_RE.search(via):
+            return True
+        path = urllib.parse.urlsplit(rec.get("final_url") or rec.get("url", "")).path.lower()
+        is_list = bool(re.search(r"/list[^/]*$", path))
+        return is_list and any(w in (title + " " + via).lower() for w in NOTICE_WORDS)
 
     def make_page(self, url: str, final_url: str, method: str, events: list[dict], page, title: str,
                   json_sourced: bool = False, learned: bool = False) -> dict:
@@ -2155,12 +2167,15 @@ class _Explorer:
             method = "headless" if route["method"] == "headless" else "html"
             rec = self.make_page(route["url"], route["url"], method, events, page, page.page_title, learned=True)
             self.add_links(page.links, route["url"])
-        if not rec["events"] or not rec["usable"]:
-            self.learned_state = "stale"
-            cache_store.delete_learned_route(self.exam_name)
+        if not rec["usable"]:
+            # 다가오는 일정이 없음: 경로(일정 안내·공고 목록 페이지)는 두고 다시 탐색한다.
+            # 성공 시각은 갱신하지 않으므로, 90일 동안 한 번도 쓸모가 없으면 get_learned_route가 지운다.
+            # 그 페이지는 후보에 넣지 않는다(넣으면 지난 일정 페이지가 고른 페이지를 바꾼다: 컴활·TOPCIT 회귀).
+            self.learned_state = "no_upcoming"
+            self.visited_urls.discard(route["url"])
             return None
         self.learned_state = "ok"
-        cache_store.touch_learned_route_success(self.exam_name)
+        cache_store.touch_learned_route_success(route.get("exam_name") or self.exam_name)
         self.pages.append(rec)
         return rec
 
@@ -2429,6 +2444,50 @@ def _decorate_and_cache(events: list[dict], final_url: str, source_type: str | N
                 ev.pop(flag, None)
 
 
+# 학습 경로 키: 에이전트가 같은 시험을 "의사 국가시험 93회", "의사 93회"처럼 매번 다르게 부른다.
+# 회차·연도·'국가시험' 같은 말은 빼고, 실기·필기·차수(1차·2차)·급수(1급·2급)는 남겨 순서만 맞춘다.
+_ROUTE_DROP_RE = re.compile(r"^(?:제?\d+회차?|\d{4}(?:학?년도?)?)$")
+_ROUTE_FILLER = {"국가시험", "국가고시", "시험", "자격시험", "자격증"}
+_ROUTE_QUAL_RE = re.compile(r"^(?:\d+급|\d+차|실기|필기|면접|구술)$")
+
+
+def learned_route_key(exam_name: str) -> str:
+    toks = []
+    for t in re.split(r"\s+", (exam_name or "").strip().lower()):
+        if t in _ROUTE_FILLER:
+            continue
+        if len(t) > 2 and t.endswith("시험"):
+            t = t[:-2]  # 실기시험→실기, 한국사능력검정시험→한국사능력검정
+        if t and t not in _ROUTE_FILLER and not _ROUTE_DROP_RE.match(t):
+            toks.append(t)
+    base = [t for t in toks if not _ROUTE_QUAL_RE.match(t)]
+    return " ".join(base + sorted(t for t in toks if _ROUTE_QUAL_RE.match(t))) or (exam_name or "").strip()
+
+
+LEARNED_ROUTE_MAX_AGE_DAYS = 90  # 마지막으로 성공한 지 이보다 오래된 경로는 쓰지 않고 지운다
+
+
+def get_learned_route(exam_name: str) -> dict | None:
+    """정규화한 키로 찾고, 없으면 예전(정규화 전) 이름 그대로 저장된 경로를 찾는다."""
+    key = learned_route_key(exam_name)
+    route = cache_store.get_learned_route(key) or (cache_store.get_learned_route(exam_name) if key != exam_name else None)
+    if route and _route_age_days(route) > LEARNED_ROUTE_MAX_AGE_DAYS:
+        cache_store.delete_learned_route(route["exam_name"])
+        return None
+    return route
+
+
+def _route_age_days(route: dict) -> float:
+    stamp = route.get("last_success") or route.get("updated_at") or route.get("created_at")
+    try:
+        at = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return 0.0  # 시각을 모르면 나이로 지우지 않는다
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=KST)
+    return (datetime.now(KST) - at).total_seconds() / 86400
+
+
 def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool, url: str, method: str,
                  complete: bool, learned_state: str | None = None, allow_headless: bool = False) -> None:
     """Only plain-HTTP-replayable results are learned: html, json, and a
@@ -2439,17 +2498,20 @@ def _maybe_learn(exam_name: str | None, source_type: str | None, verified: bool,
     usable one is saved only when no route exists yet."""
     if not exam_name or source_type == "user" or not verified:  # 검색으로 찾은 출처도 공식(인정·likely)이면 배운다
         return
+    # 개별 공고 글(게시판 글 하나)과 첫 화면 위젯은 시험 일정의 자리가 아니라 배우지 않는다
+    if is_board_post(url) or is_widget_path(url):
+        return
     if method == "redirect":
         method = "html"
     # headless: only a schedule page that beat a main-page widget (re-read
     # with a render, cookie gate retried) — never a widget.
     if method not in ("html", "json") and not (allow_headless and method == "headless"):
         return
-    existing = cache_store.get_learned_route(exam_name)
+    existing = get_learned_route(exam_name)
     if existing and (not complete or learned_state == "unreadable"):
         return
     hostname = urllib.parse.urlsplit(url).hostname or ""
-    cache_store.save_learned_route(exam_name, url, method, hostname)
+    cache_store.save_learned_route(learned_route_key(exam_name), url, method, hostname)
 
 
 # --- 본문 섹션 모드 (sections) ------------------------------------------------
@@ -2764,7 +2826,7 @@ def fetch_page(url, source_type: str | None = None, exam_name: str | None = None
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
     a failure isn't counted again; a full success still resolves it."""
     if not url:  # 주소 없이 시험명만: 예전에 찾은 출처(학습된 경로)를 읽는다. 없으면 검색하라고 알린다
-        route = cache_store.get_learned_route(exam_name) if exam_name else None
+        route = get_learned_route(exam_name) if exam_name else None
         if not route:
             return {"success": False, "status": "no_route",
                     "message": f"'{exam_name or ''}'에 저장된 출처가 없습니다. naver_search로 공식 페이지를 찾은 뒤 fetch_page(source_type=search)로 읽으세요"}
@@ -2893,7 +2955,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     # Step 0: a learned route is simply the first page visited; if it is
     # already complete for this exam, nothing else is fetched.
     if exam_name and source_type != "user":
-        route = cache_store.get_learned_route(exam_name)
+        route = get_learned_route(exam_name)
         if route:
             ex.visit_learned(route)
     if not ex.done():
@@ -2955,7 +3017,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     # Saved to 보관함 only when the events are this exam's (or no exam_name
     # was given) — a page about a different exam never lands under this name.
     _decorate_and_cache(events, final_url, source_type, exam_name, save=best["exam_matched"])
-    if best["exam_matched"] and (best["usable"] or complete):
+    if best["exam_matched"] and (best["usable"] or complete or ex.is_schedule_info_page(best)):
         learnable = verified or (ex.verified_value(final_host) == "likely"
                                  and not _official.is_denied(final_host, (ex.official or {}).get("title", "")))
         _maybe_learn(exam_name, source_type, learnable, final_url, best["method"], complete, ex.learned_state,
