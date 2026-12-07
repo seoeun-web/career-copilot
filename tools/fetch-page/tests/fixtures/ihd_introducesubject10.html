@@ -1,0 +1,926 @@
+
+
+
+
+<!DOCTYPE html>
+<html lang="ko">
+ <head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<meta http-equiv="X-UA-Compatible" content="IE=edge, chrome=1">
+	<meta name="description" content="다양한 종목의 자격검정">
+	<meta name="keywords" content="자격검정, kait, 카이트">
+	<title>KAIT 자격검정</title>
+
+	
+
+<!-- taglib -->
+
+
+
+
+
+
+
+
+ <!-- 공용 클래스 -->
+
+
+
+
+
+<!-- js -->
+<!-- <script type="text/javascript" src="/common2/js/jquery/jquery-1.9.1.min.js"></script> -->
+<!-- <script type="text/javascript" src="/common/js/lib/jquery-1.10.2.min.js"></script> -->
+
+	<meta http-equiv="X-UA-Compatible" content="IE=11; IE=10; IE=EDGE" />
+<script type="text/javascript" src="/common/js/common.js"></script>
+<script type="text/javascript" src="/common2/js/jquery/jquery-ui-1.10.3.custom.min.js"></script>
+
+<script type="text/javascript" src="/common2/js/jquery/jquery.pager.js"></script>
+<script type="text/javascript" src="/common2/js/jquery/jquery.validate.js"></script>
+
+<script type="text/javascript" src="/common2/js/jquery/common.js"></script>
+<!-- <script type="text/javascript" src="/common2/js/jquery/jquery.treeview.js"></script> 주석처리하면 메인 슬라이드 됨 -->
+<!-- <script type="text/javascript" src="/common2/js/jquery/security.js"></script> -->
+<script type="text/javascript" src="/common2/js/jquery/jquery.autocomplete.js"></script>
+
+<script type="text/javascript" src="/common2/js/jquery/zipcode.js"></script>
+<script type="text/javascript" src="/common2/js/jquery/jquery.form.js"></script>
+<!-- 달력 -->
+<script type="text/javascript" src="/common2/js/jquery/jquery.ui.datepicker-ko.js"></script>
+<script type="text/javascript" src="/common2/js/jquery/jquery.ui.monthpicker-ko.js"></script>
+<link type="text/css" rel="stylesheet" href="/common2/css/jquery-ui-1.10.3.custom.css" />
+<!-- <link type="text/css" rel="stylesheet" href="/common2/css/common.css" charset="utf-8" /> -->
+
+
+
+
+	<link rel="stylesheet" type='text/css' href="/common/css/common.css" />
+	<link rel="stylesheet" type='text/css' href="/common/css/style_common.css" />
+	<link rel="stylesheet" type='text/css' href="/common/css/style_sub.css" />
+	<script type="text/javascript" src="/common/js/gnb.js"></script>
+	<script>
+		$(window).load(function() {
+			$('#loadingWrap').hide();
+		});
+	</script>
+	
+	
+	
+	
+	
+	<script src="/common/js/mlits/common_mlits.js"></script>
+	 <!--[if lt IE 9]>
+	<link rel="stylesheet" type='text/css' href="/css/ie8.css" />
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/html5shiv/3.7.3/html5shiv.min.js"></script>
+	<script src="http://ie7-js.googlecode.com/svn/version/2.1(beta4)/IE9.js"></script>
+	<script src="http://ie7-js.googlecode.com/svn/version/2.1(beta4)/IE9.js">IE7_PNG_SUFFIX=".png";</script>
+
+	<script src="https://oss.maxcdn.com/libs/respond.js/1.3.0/respond.min.js"></script>
+	<script src="/common/js/lib/selectivizr-min.js"></script>
+	<![endif]-->
+
+ </head>
+ <body>
+	<!-- WRAP -->
+	<div class="wrap">
+		<div id="loadingWrap">
+			<div class="loading">
+				<img src="/common2/examHome/image/common/loading2.gif" alt="처리중입니다">
+			</div>
+		</div>
+		<!-- skipMENU -->
+		<div id="skipToContent" style="top: -62px; height: 62px; display: block;">
+			<a href="#contents">본문 바로가기</a>
+			<a href="#tm">대메뉴 바로가기</a>
+		</div>
+		<!-- //skipMENU -->
+		<!-- HEADER -->
+		<header class="header">
+			<div class="hd_wrap clearfix">
+				
+				<a href="main.do" class="logo"><img src="/common/images/common/kait_logo3.jpg" alt="메인로고 클릭시 메인으로 이동합니다" /></a>
+				<div class="tnb">
+					 <a href="/">홈</a>
+					 
+					 	<a href="examlogin.do">로그인</a>
+					 	<a href="memjoin.do">회원가입</a>
+					 
+					 
+				</div>
+			</div>
+			<div class="navWrap" id="tm">
+				<nav class="gnb clearfix">
+					<span class="menu"><a href="introducesubject.do" >자격안내</a></span>
+					<span class="menu"><a href="memacceptguide.do" >시험접수</a></span>
+					<span class="menu"><a href="memgrade.do" >합격발표</a></span>
+					<span class="menu"><a href="memapplylicense.do" >자격증 발급</a></span>
+					<span class="menu"><a href="noticelist.do" >고객지원</a></span>
+					<span class="menu"><a href="memmyacceptlist.do" >마이페이지</a></span>
+				</nav>
+				<div class="subWrap clearfix">
+					<div class="subArea">
+						<!-- 자격안내 -->
+						<div class="sub sub01">
+							
+							<a href="introducesubject.do">자격안내</a>
+							<a href="guidecert.do">시험일정</a>
+							<a href="acceptnotice.do">응시자 유의사항</a>
+							
+							<a href="memapplicationcurrent.do">자격활용현황</a>
+							<a href="guidetextbook.do">교재안내</a>
+							<a href="abolision.do">폐지자격 안내</a>
+						</div>
+						<!-- 시험접수 -->
+						<div class="sub sub02">
+							<a href="memacceptguide.do">시험접수안내</a>
+							<a href="memaccept1.do">시험접수신청 </a>
+							<a href="memconfirm.do">시험접수현황 </a>
+							<a href="memsitecheck.do">시험장 확인 </a>
+							<a href="memprint.do">수험표 출력</a>
+							<a href="memrefund.do">연기 및 환불</a>
+						</div>
+						<!-- 합격발표 -->
+						<div class="sub sub03">
+							<a href="memgrade.do">성적확인</a>
+							<a href="guidequestion.do">문제공개</a>
+							<a href="memappeallist.do">이의신청</a>
+						</div>
+						<!-- 자격증 발급 -->
+						<div class="sub sub04">
+							
+							<a href="memapplylicense.do">자격증발급</a>
+							<a href="memconfirmationinfo.do">합격확인서발급</a>
+							<a href="memapplydiatskill.do">KAIT스킬인증/공인강사</a>
+
+						</div>
+						<!-- 고객지원 -->
+						<div class="sub sub05">
+							<a href="noticelist.do">공지사항</a>
+							<a href="questionlist.do">자주하는질문</a>
+							<!-- <a href="#customer02.html">보도자료</a> -->
+							<a href="onlinelecturelibrary4.do">온라인 강의교안</a>
+							
+							
+							<a href="guideheadquarter.do">지역본부안내</a>
+
+						</div>
+						<!-- 마이페이지 -->
+						<div class="sub sub06">
+							<a href="memmyacceptlist.do">시험접수 현황</a>
+							<a href="memgetcertificatelist.do">자격취득 현황</a>
+							
+							<a href="memapplylicenselist.do" onclick="loading();">자격증발급 현황</a>
+							<a href="memapplydiatskilllist.do">KAIT스킬인증/공인강사 현황</a>
+							<a href="counselingcenterlist.do">1:1상담내역</a>
+							
+							
+							<a href="memphoto.do">사진관리</a>
+							<a href="exameditmyinfopwd.do">회원정보수정</a>
+							<a href="memwithdraw.do">회원탈퇴 </a>
+						</div>
+						
+					</div>
+				</div>
+			</div>
+
+			
+			<style>
+				.logoinLink {display: none; margin: 10px 25px 10px 10px; text-align: right; float: right;}
+				.logoinLink a{display: inline-block; width: 88px; margin-left: 10px; line-height: 30px; border-radius: 5px; border: 1px solid #D9D9D9; background-color: #8dc63f; text-align: center; font-size: 14px; color: #fff;}
+				.logoinLink img{vertical-align: middle; padding-right:5px;}
+				/*mobile start*/
+				@media screen and (max-width: 1024px){
+					/* main top icon */
+					.logoinLink {display: block;}
+				}
+			</style>
+
+			<!-- mobile GNB -->
+			<div class="m_header clearfix">
+				<!-- <a href="/main.do" class="logo_m"><img src="/common/images/common/kait_logo_m.png" alt="메인로고 클릭시 메인으로 이동합니다" /></a> -->
+				<a href="/main.do" class="logo_m"><img src="/common/images/common/kait_logo3.jpg" alt="메인로고 클릭시 메인으로 이동합니다" /></a>
+				
+				<span class="toggle_open"><img src="/common/images/common/toggle_open.png" alt="모바일 메뉴 열기"></span>
+				
+				<div class="logoinLink clearfix">
+					
+						<a href="examlogin.do"><img src="/common/images/main/topicon01.png">로그인</a>
+						<a href="memjoin.do"><img src="/common/images/main/topicon02.png">회원가입</a>
+					
+					
+				</div>
+			</div>
+			<div class="mobile_menu">
+				<div class="m_tnb clearfix">
+					<a href="/main.do" class="goToHome"><img src="/common/images/common/m_home.png" alt="메인으로 이동합니다"></a>
+					<span class="toggle_close"><img src="/common/images/common/toggle_close.png" alt="모바일 메뉴 닫기"></span>
+				</div>
+				
+				<div class="mobile_m mm02">
+					<div class="m_mTit">시험접수</div>
+					<div class="m_sub">
+						<a href="memacceptguide.do">시험접수안내</a>
+						<a href="memaccept1.do">시험접수신청 </a>
+						<a href="memconfirm.do">시험접수현황 </a>
+						<a href="memsitecheck.do">시험장 확인 </a>
+						<a href="memprint.do">수험표 출력</a>
+						<a href="memrefund.do">연기 및 환불</a>
+					</div>
+				</div>
+				<div class="mobile_m mm03">
+					<div class="m_mTit">자격안내</div>
+					<div class="m_sub">
+						<a href="introducesubject.do">자격안내</a>
+						<a href="introducesubject.do">종목안내</a>
+						<a href="guidecert.do">시험일정</a>
+						<a href="acceptnotice.do">응시자 유의사항</a>
+						
+						<a href="memapplicationcurrent.do">자격활용현황</a>
+						<a href="guidetextbook.do">교재안내</a>
+					</div>
+				</div>
+				<div class="mobile_m mm04">
+					<div class="m_mTit">합격발표</div>
+					<div class="m_sub">
+						<a href="memgrade.do">성적확인</a>
+						<a href="guidequestion.do">문제공개</a>
+						<a href="memappeallist.do">이의신청</a>
+					</div>
+				</div>
+				<div class="mobile_m mm05">
+					<div class="m_mTit">자격증발급</div>
+					<div class="m_sub">
+						<a href="memapplylicense.do">자격증발급</a>
+						<a href="memconfirmationinfo.do">합격확인서발급</a>
+						<a href="memapplydiatskill.do">KAIT스킬인증/공인강사</a>
+					</div>
+				</div>
+				<div class="mobile_m mm06">
+					<div class="m_mTit">고객지원</div>
+					<div class="m_sub">
+						<a href="noticelist.do">공지사항</a>
+						<!-- <a href="#customer02.html">보도자료</a> -->
+						<a href="abolision.do">폐지자격 안내</a>
+						<a href="questionlist.do">자주하는질문</a>
+						<a href="onlinelecturelibrary4.do">온라인 강의교안</a>
+						
+						<a href="guideheadquarter.do">지역본부안내</a>
+					</div>
+				</div>
+				
+				
+				
+					<div class="mobile_m mm08">
+						<div class="m_mTit">로그인</div>
+						<div class="m_sub">
+							<a href="examlogin.do">로그인</a>
+							<a href="memjoin.do">회원가입</a>
+							<a href="memfindid.do">아이디찾기</a>
+							<a href="memfindpwd.do">비밀번호찾기</a>
+						</div>
+					</div>
+				
+
+			</div>
+			<div class="dim"></div>
+			<!-- // mobile GNB -->
+		</header>
+		<!-- //HEADER -->
+<script>
+function goQuestionList(open_kind){
+	$("#open_kind").val(open_kind); 
+	var url = "guidequestion.do";
+   	var frm = $('#frm');
+   	frm.attr("target","_self");
+   	frm.attr('action', url);
+   	frm.attr('method','post');
+   	frm.submit();
+}	
+
+function goDown(file_name){ 
+    $("#file_name").val(file_name);
+	$("#sub_dir").val("file");
+	var url = "download.do";
+	var frm = $('#frmsearch'); 
+	frm.attr("target","_self");
+	frm.attr('action', url);
+	frm.attr('method','post'); 
+	frm.submit();  
+}
+
+function goTestSchedule(){
+	var url = "guidecert10.do";
+   	var frm = $('#frm');
+   	frm.attr("target","_self");
+   	frm.attr('action', url);
+   	frm.attr('method','post');
+   	frm.submit();
+}	
+</script>
+<div class="con_wrap">
+	<div class="con_layout clearfix">
+		
+
+<script type="text/javascript">
+jQuery(function($){
+	var menu = "U0130";
+	if(menu==null||menu=="" || menu.length < 2){ menu = "U0110";  } // 변수초기화
+	menugroup = menu.substring(0,3);
+
+	var src = $("#"+menu + " > a").css("background-image");
+	if(src != null && src != ''){
+		src = src.split('.');
+		$("#"+menu + " > a").css("background-image", src[0] + '_over.' + src[1]);
+	}
+
+	$("li[group="+menugroup+"]").show();
+	$("#"+menu).addClass('sel');
+
+	if(menu == "U0140"){
+		$(".vNav").css("display","block");
+
+	}
+});
+</script>
+
+			<!-- left nav bar -->
+			<section class="lnb subBg01 mt_70">
+				<div class="lnbBor">
+				
+					
+					
+						<div class="lnbTop" style="padding:34px 35px 43px;">
+							<span class="lnbTit">자격안내</span>
+							<p class="lnbText"><strong>공정하고 신뢰하는 KAIT</strong></p>
+							<p class="lnbText" style="padding-top:5px; font-size:12px;">AI·디지털기술자격검정은 <br/> ICT자격분야의 가치를 전해드립니다.</p>
+						</div>
+						<div class="lnbList">
+							<ul>
+								
+								
+									
+										<li group="U01" id="U0130"><a href="introducesubject.do" class="on">자격안내<span class="lnbArrow"></span></a></li>
+									
+									
+								
+								
+									
+									
+										<li group="U01" id="U0140"><a href="guidecert.do">시험일정<span class="lnbArrow"></span></a></li>
+									
+								
+								
+									
+									
+										<li group="U01" id="U0170"><a href="acceptnotice.do">응시자 유의사항<span class="lnbArrow"></span></a></li>
+									
+								
+								<!-- <li group="U01" id="U0140"><a href="#">취득혜택<span class="lnbArrow"></span></a></li> -->
+								
+								
+									
+									
+										<li group="U04" id="U0450"><a href="memapplicationcurrent.do">자격활용현황<span class="lnbArrow"></span></a></li>
+									
+								
+								
+									
+									
+										<li group="U04" id="U0470"><a href="guidetextbook.do">교재안내<span class="lnbArrow"></span></a></li>
+									
+								
+								
+									
+									
+										<li group="U04" id="U0480"><a href="abolision.do">폐지자격 안내<span class="lnbArrow"></span></a></li>
+									
+								
+							</ul>
+						</div>
+	                
+					
+					
+					
+					
+					
+					
+					
+					
+					
+					
+
+
+					
+
+
+
+					
+					
+
+
+					
+				
+				</div>
+			</section>
+			<!--// left nav bar -->
+
+		<!-- contents -->
+		<section class="contents clearfix mt_70" id="contents">
+			<!-- page title area -->
+			<div class="pageNaviWrap clearfix">
+				<h1 class="pageTitle">자격안내</h1>
+				<div class="pageNavi">
+					<span class="pagePath pageP01"><img src="/common2/images/common/sub_home.jpg" alt="홈"></span>
+					<!-- <span class="pagePath pageP02">자격안내</span> -->
+					<span class="pagePath pageP03">자격안내</span>
+				</div>
+			</div>
+			<!--// page title area -->
+			<!-- content -->
+			<div class="field_wrap">
+				
+
+<!DOCTYPE html>
+<html>
+<body>
+<div class="linkBox clearfix">
+	<a href="introducesubject.do" class="">디지털정보활용능력</a>
+	<a href="introducesubject1.do" class="">리눅스마스터</a>
+	<!-- <a href="introducesubject2.do">인터넷정보관리사</a>  -->
+	<!--<a href="introducesubject3.do">컴퓨터프로그래머</a>-->
+	<a href="introducesubject5.do" class="">AI광고마케팅전문가</a>
+	<!-- <a href="introducesubject6.do">디지털영상편집</a>  -->
+	<!-- <a href="introducesubject7.do">인터넷정보관리사(3급)</a> -->
+	<!-- <a href="introducesubject9.do" class="">파이썬마스터</a>  -->
+	<a href="introducesubject10.do" class="on">SNS광고마케터</a>
+	<a href="introducesubject8.do" class="">코딩활용능력</a>
+	<a href="introducesubject11.do" class="">AI활용능력</a>
+	
+</div>
+</body>
+</html>
+
+				<!-- <div class="fieldPL15"><h2 class="field_title01 mt_20 mb_35">인터넷정보관리사(3급) <a href="memaccept1.do" class="btnSt03">시험접수</a></h2></div> -->
+				<div class="fieldPL15"><h2 class="field_title02 mt_20 mb_35"><img src="/common/images/sub/bi_sns.png" alt="SNS광고마케터"> <a href="memaccept1.do" class="btnSt03">시험접수</a></h2></div>
+				
+				
+				<form   method="post" id="frm" name="frm"  >
+					<input type="hidden" id="open_kind" name="open_kind" value="PYT"/>
+					<div class="tabBtn">
+						<a href="#tab01" class="on">종목소개</a>
+						<a href="#tab02">시험내용</a>
+						<a href="#tab03">응시지역 및 수수료</a>
+						<a href='#' onclick="goQuestionList('');" >문제공개</a>
+						<a href="#tab04">자격활용사례</a>
+						<a href="#tab05">교육협력기관</a>
+						<a href='#' onclick="goTestSchedule();" >시험일정</a>
+					</div>
+				</form>
+				<div class="tabBox" id="tab01" style="display: block;">
+					<div class="fieldPL40 muchPadding">
+						<div class="pType01 bdBox mb_40">
+							<span class="bold"><h3 class="field_subTit mb_15"> AI·디지털기술자격검정</h3></span>
+							AI·디지털기술자격검정(KAIT-CP)은 방송통신발전기본법에 근거해서 설립한 한국정보통신진흥협회(KAIT)에서 운영하는 자격제도로서 ICT분야별로 기본적인 소양부터 전문기술까지 인적자원의 개발 및 평가를 통해 실생활과 산업현장에서 필요한 공정하고 신뢰할 수 있는 ICT분야 자격검정의 가치를 확고히 다져나아가겠습니다.
+						</div>
+
+						<h3 class="field_subTit mb_15">SNS광고마케터 (Social Network Service advertisement Marketer)</h3>
+						<p class="fieldPL20 pType01">
+							<span class="listStyle01">디지털 광고 시장의 고성장을 통한 SNS광고 마케팅 분야 산업 활동 영역 증가로 전문성 및 실무적인 역량을 갖춘 인력 양성을 위한 자격</span><br />
+							<span class="listStyle01">SNS광고의 기본지식을 보유하고, SNS광고 기획, 전략, 등록, 운영, 효과분석 등 실무적인 지식 및 역량을 평가하는 자격</span><br />
+							<span class="listStyle01">온라인광고대행사, 기업 홍보부서 등에서 SNS광고 마케팅 및 SNS광고 전문인력을 통한 효율적 마케팅 분석, 전략수립 등의 자격을 갖춘 직무자격조건으로 활용할 수 있는 자격</span>
+						</p>
+						<h3 class="field_subTit mt_40 mb_15">필요성</h3>
+						<p class="fieldPL20 pType01">
+							<span class="listStyle01">SNS광고 마케팅의 기본지식 배양</span><br />
+							<span class="listStyle01">유투브, 인스타그램, 페이스북 등 SNS광고 실무내용 반영</span><br />
+							<span class="listStyle01">온라인광고대행사 및 기업 홍보부서 등 취업 대비</span>
+						</p>
+						<h3 class="field_subTit mt_40 mb_15">자격종류</h3>
+						<p class="fieldPL20 pType01">
+							<span class="listStyle01">자격구분 : 민간등록자격</span><br />
+							<span class="listStyle01">등록번호 : 2022-001160</span><br />
+							<span class="listStyle01">상기 자격은 자격기본법 규정에 따라 등록한 민간자격으로, 국가로부터 인정받은 공인자격이 아닙니다.</span><br />
+							<span class="listStyle01">민간자격 등록 및 공인 제도에 대한 상세내용은 민간자격정보서비스(www.pqi.or.kr)의 '민간자격 소개'란을 참고하여주십시오.</span>
+						</p>
+						<h3 class="field_subTit mt_40 mb_15">시험과목</h3>
+						<div class="table_wrap">
+							<table>
+								<caption>시험과목</caption>
+								<colgroup>
+									<col style="width: 10%;">
+									<col style="width: 20%;">
+									<col style="width: 15%;">
+									<col style="width: 10%;">
+									<col style="width: 15%;">
+									<col style="width: 10%;">
+									<col style="">
+								</colgroup>
+								<thead>
+									<tr>
+										<th scope="col">등급</th>
+										<th scope="col">검정과목</th>
+										<th scope="col">검정방법</th>
+										<th scope="col">문항수</th>
+										<th scope="col">시험시간</th>
+										<th scope="col">배점</th>
+										<th scope="col">합격기준</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr>
+										<th scope="row">1급</th>
+										<td scope="row" class="textL">• SNS의 이해<br/>• SNS광고 마케팅</td>
+										<td scope="row">객관식(사지택일)</td>
+										<td scope="row">80문항</td>
+										<td scope="row">100분</td>
+										<td scope="row">100점</td>
+										<td scope="row">70점 이상</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+						
+						<h3 class="field_subTit mt_40 mb_15">응시자격</h3>
+						<div class="table_wrap">
+							<table>
+								<caption>응시자격</caption>
+								<colgroup>
+									<col style="width: 100%;">
+								</colgroup>
+								<tbody>
+									<tr>
+										<!-- <td scope="row">1차 : 제한없음<br/> -->
+										<td scope="row" class="textL">학력, 연령, 경력 제한 없음</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+						
+					</div>
+				</div>
+				<div class="tabBox" id="tab02">
+					<div class="fieldPL40 muchPadding">
+
+						<h3 class="field_subTit mb_15">출제기준</h3>
+						<div class="table_wrap">
+							<table class="mb_40">
+								<caption>출제기준</caption>
+								<colgroup>
+									<col style="width: 10%;">
+									<col style="width: 18%;">
+									<col style="width: 18%;">
+									<col style="width: 18%;">
+									<col style="width: 18%;">
+								</colgroup>
+								<thead>
+									<tr>
+										<th scope="col">등급</th>
+										<th scope="col">과목</th>
+										<th scope="col">검정항목</th>
+										<th scope="col">검정내용</th>
+										<th scope="col">상세 검정내용</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr>
+										<th scope="row" rowspan="18">1급</th>
+										<td scope="row" rowspan="4">SNS의 이해</td>
+										<td scope="row" rowspan="4">SNS의 이해</td>
+										<td scope="row">소셜미디어의 이해</td>
+										<td scope="row">매스미디어와 소셜 미디어의 차이점</td>
+									</tr>
+									<tr>
+										<td scope="row">소셜미디어의 종류</td>
+										<td scope="row">소셜 미디어의 발전 과정 및 역사</td>
+									</tr>
+									<tr>
+										<td scope="row">소셜마케팅의 주요 전략</td>
+										<td scope="row">SMM / SMO 등 용어와 종류</td>
+									</tr>
+									<tr>
+										<td scope="row">소셜미디어 콘텐츠 유형</td>
+										<td scope="row">비즈니스에 적합한 소셜 미디어 유형을 선택</td>
+									</tr>
+									<tr>
+										<td scope="row" rowspan="14">SNS광고 마케팅</td>
+										<td scope="row" rowspan="14">SNS광고 실무</td>
+										<td scope="row" rowspan="5">Meta for Business<br/>(Facebook for Business)</td>
+										<td scope="row">Meta for Business 마케팅 플랫폼의 이해</td>
+									</tr>
+									<tr>
+										<td scope="row">앱 패밀리를 활용한 비즈니스의 시작</td>
+									</tr>
+									<tr>
+										<td scope="row">Meta for Business 광고의 목표와 타겟팅</td>
+									</tr>
+									<tr>
+										<td scope="row">Meta for Business의 광고형식과 자산 최적화</td>
+									</tr>
+									<tr>
+										<td scope="row">성과 측정 도구와 광고 보고서</td>
+									</tr>
+									<tr>
+										<td scope="row" rowspan="4">유튜브</td>
+										<td scope="row">유튜브 광고 입문</td>
+									</tr>
+									<tr>
+										<td scope="row">유튜브 광고 시작하기</td>
+									</tr>
+									<tr>
+										<td scope="row">유튜브 타겟팅 전략</td>
+									</tr>
+									<tr>
+										<td scope="row">유튜브 광고 성과측정</td>
+									</tr>
+									<tr>
+										<td scope="row" rowspan="2">카카오톡</td>
+										<td scope="row">카카오톡 광고상품의 이해</td>
+									</tr>
+									<tr>
+										<td scope="row">카카오광고 시작하기</td>
+									</tr>
+									<tr>
+										<td scope="row" rowspan="2">네이버밴드</td>
+										<td scope="row">네이버밴드 광고상품의 이해</td>
+									</tr>
+									<tr>
+										<td scope="row">네이버밴드 광고상품 시작하기</td>
+									</tr>
+									<tr>
+										<td scope="row">기타 SNS매체</td>
+										<td scope="row">기타 SNS매체의 광고상품</td>
+									</tr>							
+								</tbody>
+							</table>
+						</div>
+						<!-- <form   method="post" id="frmsearch" name="frmsearch"  >
+							<input type="hidden" id="file_name" name="file_name" value=""/> 
+							<input type="hidden" id="sub_dir" name="sub_dir" value=""/>
+							<div class="downBtn mt_25">
+								<button type="button" onclick="javascript:goDown('KAIT_파이썬마스터_자격검정_출제기준.pdf')" >과목별 상세 출제기준 다운로드 &nbsp;&nbsp; &gt;</button>
+							</div>
+						</form> -->
+					</div>
+				</div>
+				<div class="tabBox" id="tab03">
+					<div class="fieldPL40 muchPadding">
+
+						<h3 class="field_subTit mb_15">응시지역 및 비용</h3>
+						<div class="table_wrap">
+							<table>
+								<caption>응시지역 및 비용</caption>
+								<colgroup>
+									<col style="width: 10%;">
+									<col style="width: 10%;">
+									<col style="width: 50%;">
+									<col style="width: 30%;">
+								</colgroup>
+								<thead>
+									<tr>
+										<th scope="col">등급</th>
+										<th scope="col">검정응시료</th>
+										<th scope="col">응시지역</th>
+										<th scope="col">응시자격</th>
+									</tr>
+								</thead>
+								<tbody>										
+									<tr>
+										<th scope="row">1급</th>
+										<td scope="row">50,000원</td>
+										<td scope="row">비대면 온라인</td>
+										<td scope="row">제한없음</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+						<ol class="olist fieldPL20 mt_25">
+							<li class="mb_35">자격증 발급수수료 : 6,300원(배송료 포함)<br />
+								   * 정보이용료별도: 신용카드/계좌이체 650원, 가상계좌입금 300원
+							</li>
+							<li>
+								연기 및 환불 규정<br />
+								- 접수기간~시험 당일10일전 : 신청서 제출 시 연기 또는 응시비용 전액 환불<br />
+								- 시험일 9일전 ~ 시험 당일 : 신청서 및 규정된 사유의 증빙서류 제출 시 연기 및 응시비용 전액 환불<br />
+								- 시험일 이후 : 환불 불가 
+							</li>
+						</ol>
+					</div>
+				</div>
+				<!--//tab03  -->
+				<div class="tabBox" id="tab04">
+					<div class="fieldPL40 muchPadding">
+						<div class="table_wrap">
+								
+							<h2 class="field_title01 mt_40 mb_35">자격활용처</h2>
+							<div class="table_wrap">
+								<table>
+									<caption>자격활용처</caption>
+									<colgroup>
+										<col style="width: 20%;" />
+										<col style="width: 80%;" />
+									</colgroup>
+									<thead>
+										<tr>
+											<th scope="col">내용</th>
+											<th scope="col">활용처</th>
+										</tr>
+									</thead>
+									<tbody>
+									<tr>
+										<td scope="row">취득 의무 사항</td>
+										<td scope="row" class="textL">
+											가비아씨엔에스, 글루온, 나무커뮤니케이션, 노블컴퍼니, 누구나광고왕, 다트미디어, 메이데이파트너스, 미래아이엔씨, 블루오렌지커뮤니케이션즈, 성장, 
+											스마일코리아, 에이엠피엠글로벌, 위시드인베스트먼트, 이레컴즈, 이엠넷, 이인벤션, 제이슨그룹, 카페24, 펑타이코리아, 플레이디, 플다, 플렉서블컴즈
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">인사 고과 반영</td>
+										<td scope="row" class="textL">
+											LG CNS, NHN커머스, 글루온, 네오다임, 대상, 드림인사이트, 디플랜360, 링크프라이스, 매그넘빈트, 메이데이파트너스, 미핑기획, 브이씨, 블루오렌지커뮤니케이션즈, 
+											시퀸스엔, 와잉, 이엠넷, 이지엠앤씨, 제이앤제이인터내셔널, 펑타이코리아
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">학점 인정</td>
+										<td scope="row" class="textL">
+											남서울대학교, 서원대학교, 인하대학교
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">채용 우대</td>
+										<td scope="row" class="textL">
+											11마리의낭만고양이, 365mc, JYP, JY법률사무소, KREAM, LG CNS, NHN커머스, SJAD, SK쉴더스, 게티이미지코리아, (주)고고팩토리, 골드넥스, 골프존, 
+											그린티앤지인터내셔날, 글루온, ㈜뉴먼트마케팅, 다트미디어, 대학내일, 더엠나인, 더엠인터랙티브, 도도, 드림인사이트, 디지털다임, 라비앙성형외과, 라온, 루나소프트, 
+											(유)루다, 링크프라이스, 마름모커뮤니케이션, 마셈블, ㈜마음AI, 마인드노크, 매그넘빈트, 메타이십일글로벌, 메트로 보청기, 모비온, 모티바코리아, 주식회사 무이 코퍼레이션, 
+											미래이엔에프, 미리, ㈜백스포트, 베리타스미디어, 베페, 브랜드케이, 브레댄코, 블루오렌지커뮤니케이션즈, 비비드플러스, 비지팅엔젤스코리아, 빌딩포인트코리아, 샵멘토, 
+											세븐헌드레드, 센터플러스, 솜밸리, 숲드림, 스마일코리아, 스토리박스, 신홈, 써치엠, 아모레퍼시픽, 아이닉,<br /> ㈜아이디어키, ㈜아인스미디어, ㈜아테나컴퍼니, 애드이피션시, 
+											㈜어센드미디어, 에이엠피엠, 에이엠피엠글로벌,<br /> (주)에이투이커뮤니케이션, 에프앤에프, 엠디비젼, 엠이티, 엠제이인터내셔널, 오른웍스, 오름아이엠씨, 원업크리에이티브, 원인터시스템, 
+											월드비전, ㈜웨슬리퀘스트, 위메프, 위코즈, ㈜위트커뮤니케이션, (주)유니이스트, (주)유니컴즈, 유아이피, 유플러스, 이너프유, 이루다마케팅, 이엠넷, 이유에이치, 이인벤션, 
+											이터널그룹,<br /> (주)인스코리아, 인터크로스, 인포렉스, ㈜인하이브, 제이비, 제이슨그룹, 제이에프엠, 제일기획, 조선호텔앤리조트, 쥬퍼, 차이커뮤니케이션, 카페24, 커넥트웨이브, 
+											커리어넷, 컴퍼니에스에스, 케이넷, ㈜케이아이미디어, 코코도르, 크리앤서, 킨다그로스, 텀즈원, 테크랩스, 통로이미지, 통일샵, 티몬, 틱톡, 파이어니컴퍼니, ㈜팩트엠, 퍼스트클래스, 
+											펑타이코리아, 페렌벨, 플레이디, 플레이디메이블, 플렉서블컴즈, 플루타, 피앤씨솔루션, 피터팬랩, 하나애드아이엠씨, 하카코리아, 한국언론진흥재단, 한국에이치비㈜, 함샤우트, 히말라야코리아
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">실무활용 및 취득권유</td>
+										<td scope="row" class="textL">
+											가천대학교, 가톨릭관동대학교, 건국대학교, 경상대학교, 경희대학교, 광운대학교, 국민대학교, 단국대학교, 대구가톨대학교, 동국대학교, 목원대학교, 서울대학교, 서울시립대학교, 
+											서울여자대학교, 성결대학교, 수원대학교, 순천향대학교, 숭실대학교, 어니스트, 어반디지털마케팅, 연세대학교, 영남대학교, 우송대학교, 인하대학교, 전북대학교, 조선대학교, 
+											청주대학교, 한국외국어대학교, 한성대학교, 한세대학교, 한신대학교, 한양대학교, 한양사이버대학교, 홍익대학교
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">취득 시 수당 및 장학금 지급</td>
+										<td scope="row" class="textL">
+											가천대학교, 다트미디어, 시퀸스엔, 유니닥스, 이인벤션, 제이슨그룹, 크리앤서, 협성대학교
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">직무교육 대체</td>
+										<td scope="row" class="textL">
+											가톨릭관동대학교, 그린티앤지인터내셔날, 빌딩포인트코리아, 쥬퍼, 월드비전, 파워튜브, 팹몬스터, 평창국제평화영화제, 펑타이코리아
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">교육수강/응시료지원</td>
+										<td scope="row" class="textL">
+											NHN커머스, 글루온, 나무커뮤니케이션, 다트미디어, 디지테크, 링크프라이스, 매드코퍼레이션, 샵멘토, 세븐헌드레드, ㈜아인스미디어, 아이닉, 어반디지털마케팅, 엠에이디랩스, 
+											위코즈, 이엠넷, 이인벤션, 인터크로스, 제이슨그룹, 제이앤제이인터내셔널, 카페24, 클라우드리뷰, 프리즘
+										</td>
+									</tr>
+									<tr>
+										<td scope="row">취업 도움</td>
+										<td scope="row" class="textL">
+											가천대학교, 가톨릭관동대학교, 강남대학교, 건국대학교, 경기대학교, 경상국립대학교, 경희대학교, 계명대학교, 고려대학교, 국민대학교, 남서울대학교, 단국대학교, 
+											대구가톨대학교, 동국대학교, 부산대학교, 부산외국어대학교, 서경대학교, 서울대학교, 서울시립대학교, 서울여자대학교, 서원대학교, 성결대학교, 성균관대학교, 
+											세종대학교, 수원대학교, 숙명여자대학교, 아주대학교, 연세대학교, 영남대학교, 유한대학교, 인천대학교, 인하대학교, 전북대학교, 중앙대학교, 청운대학교, 
+											청주대학교, 충남대학교, 한국외국어대학교, 한경대학교, 한세대학교, 한신대학교, 한양대학교, 홍익대학교
+										</td>
+									</tr>
+								</tbody>
+								</table>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="tabBox" id="tab05">
+					<div class="fieldPL40 muchPadding">
+						<div class="table_wrap">
+							<h2 class="field_title01 mt_40 mb_35">교육 협력기관</h2>
+							<table>
+								<caption>자격활용처</caption>
+								<colgroup>
+									<col style="width: 20%;" />
+									<col style="width: 60%;" />
+									<col style="width: 20%;" />
+								</colgroup>
+								<thead>
+									<tr>
+										<th scope="col">기관명</th>
+										<th scope="col">주요 교육과목</th>
+										<th scope="col">연락처</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr>
+										<td scope="row">용인직업전문학교</td>
+										<td scope="row">SNS광고마케터, AI광고마케팅전문가</td>
+										<td scope="row">031-896-8558</td>
+									</tr>
+									<tr>
+										<td scope="row">인컴트랜드</td>
+										<td scope="row">SNS광고마케터, AI광고마케팅전문가</td>
+										<td scope="row">032-219-0800</td>
+									</tr>
+									<tr>
+										<td scope="row">국제직업전문학교</td>
+										<td scope="row">SNS광고마케터, AI광고마케팅전문가</td>
+										<td scope="row">062-223-6123</td>
+									</tr>
+									<tr>
+										<td scope="row">하나컴퓨터학원</td>
+										<td scope="row">SNS광고마케터, AI광고마케팅전문가</td>
+										<td scope="row">031-388-3412</td>
+									</tr>
+									<tr>
+										<td scope="row">더플랜컴퓨터아트회계학원</td>
+										<td scope="row">SNS광고마케터, AI광고마케팅전문가</td>
+										<td scope="row">0507-1447-7900</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+					</div>
+				</div>
+			</div>
+			<!--// content -->
+		</section>
+		<!--// contents wrapper-->
+	</div>
+</div>
+<!-- // con Wrap -->
+
+		<!-- Global site tag (gtag.js) - Google Analytics -->
+
+				
+		<!-- FOOTER -->
+		<footer class="footer">
+			<div class="fWrap clearfix">
+				<a class="f_logo" href="http://www.kait.or.kr/"><img src="/common/images/common/footerLogo_260330.jpg" alt=" " /></a>
+				<div class="f_con">
+					<div class="fnb">
+						<a href="emailextractionprevention.do">이메일추출방지</a>
+						<a href="guidepersionalinfomation.do"><b>개인정보처리방침</b></a>
+						<a href="guideservice.do">서비스이용약관</a>
+						<a href="guidemap.do">찾아오는길</a>
+					</div>
+					<p class="copyright">
+						(우) 06242 서울특별시 강남구 역삼로 111 (역삼동)<br />
+						운영책임자 : 장기영 <span class="fbar"></span> 사업자번호: 211-82-11990 <span class="fbar"></span> TEL: 1899-0628 <br /> Copyright ⓒKorea Association for AI & ICT promotion. All Right reserved.
+					</p>
+				</div>
+				<!-- <div class="f_call">
+					<dl>
+						<dt style="font-size:13px;">자격검정 고객지원센터<span class="f_place"></span>1899-0628</dt>
+						<dd>평<span class="f_place"></span>일   09:00 ~ 06:00<span class="fbar"></span>점심시간 AM 12:00 ~ PM 13:00</dd>
+						<dd class="smFont">*토, 일, 공휴일은 휴무입니다.</dd>
+					</dl>
+				</div> -->
+				<!-- <div class="fam_site">
+					<span class="famTit clearfix">유사기관 <span class="fam_arrow"></span></span>
+					<ul class="familySite">
+						<li><a href="http://www.kait.or.kr/" target="_blank">한국정보통신진흥협회</a></li>
+						<li><a href="http://www.msit.go.kr/" target="_blank">과학기술정보통신부</a></li>
+						<li><a href="http://www.kcc.go.kr/" target="_blank">방송통신위원회</a></li>
+					</ul>
+				</div> -->
+			</div>
+		</footer>
+		<!-- //FOOTER -->
+	</div>
+ 	<!-- //WRAP -->
+</body>
+</html>
+<script>
+	$(document).ready(function(){
+		//familySite
+		$('.famTit').click(function(){
+
+			if( $(".familySite").css("display") != "none"){
+				$('.familySite').fadeOut(500);
+			} else{
+
+				$('.familySite').show();;
+			}
+
+			return false;
+		})
+
+		$('.familySite').on('mouseleave', function(){
+			$(this).fadeOut(500);
+		})
+
+	})
+</script>
