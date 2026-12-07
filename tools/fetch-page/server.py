@@ -3213,7 +3213,8 @@ class FetchHandler(BaseHTTPRequestHandler):
         self._send_json(
             200, trim_rows(official_gate(fetch_page(data.get("url"), source_type=data.get("source_type"), exam_name=data.get("exam_name"),
                                           search_rank=data.get("search_rank"), retry=data.get("retry") is True)),
-                      data.get("exam_name"))
+                      # Dify(/fetch/text)에게만 줄인다. /fetch를 부르는 schedule-watch는 row 원문을 캐시 키로 맞춰 본다
+                      data.get("exam_name") if self.path == "/fetch/text" else None)
         )
 
     def log_message(self, fmt: str, *args) -> None:

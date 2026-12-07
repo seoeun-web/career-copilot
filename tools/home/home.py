@@ -354,7 +354,7 @@ def _exam_names() -> list[str]:
 
 def naver_news(queries: list[str], days: int = NEWS_DAYS) -> list[dict]:
     body = json.dumps({"queries": queries, "kind": "news", "days": days}).encode()
-    req = urllib.request.Request(NAVER_SEARCH_URL, data=body, method="POST", headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(NAVER_SEARCH_URL, data=body, method="POST", headers={"Content-Type": "application/json", "X-Full-Response": "1"})
     with urllib.request.urlopen(req, timeout=40) as resp:
         data = json.loads(resp.read())
     if not data.get("success"):

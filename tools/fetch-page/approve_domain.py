@@ -85,7 +85,7 @@ def naver_results(exam_name: str, domain: str) -> list[dict]:
         body = json.dumps({"queries": [f"{exam_name} 시험 일정", f"{exam_name} 접수 일정"], "kind": kind}).encode()
         try:
             req = urllib.request.Request(NAVER_SEARCH_URL, data=body, method="POST",
-                                         headers={"Content-Type": "application/json"})
+                                         headers={"Content-Type": "application/json", "X-Full-Response": "1"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read())
         except (OSError, ValueError):
