@@ -38,3 +38,9 @@ One authored moment: the welcome cat rises out of a blur and the greeting follow
 - Type: Wanted Sans only; monospace removed. Home question 40px / 750 / -0.045em.
 - Shape: pills for buttons, chips, nav; 16px panels; 24px home composer with one soft raised shadow.
 - Motion: one spring curve (`--spring`, CSS linear() from stiffness 260 / damping 20) for everything that answers the user: page switch, panel open, new turn, tool step, press (scale .94), hover lift. The only unprompted motion is the cat: hero entrance, float, cursor tilt, status glow (`window.Copa`: idle → listening while typing → thinking on send with cyan/violet pulse → responding with steady mint glow → idle). Tool steps and "생각하는 중…" shimmer while running. `prefers-reduced-motion` turns all of it off.
+
+## Refinement 2026-12-08 (2): calm motion, C.C
+- Name is **C.C**, with the full-body cat standing right beside it (34px, breathing only, no glow). The brand links home.
+- Cat motion: soft spring (stiffness 90 / damping 19, no overshoot) for following and breathing; the 260/20 spring only for a press and a status change. Breath every 4.6s, ±3px float, head turn ≤7° toward the cursor, and a slow few-degree glance around when the mouse has been still for 4s.
+- Page changes: View Transitions cross-fade (old page fades out 0.18s, new one fades in and rises 6px over 0.42s); the header stays put. Panel, messages and tool steps arrive with the same smooth ease, no bounce.
+- Hover: a shade darker and about 3–4% bigger over 0.25s; no lifts. Press: 0.96.

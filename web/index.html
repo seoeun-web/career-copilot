@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Career Copilot</title>
+<title>C.C</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wanteddev/wanted-sans@v1.0.3/packages/wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.1.1/400.css">
 <style>
@@ -929,6 +929,69 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .bubble.thinking-text, .chip:not(.done):not(.error) .chip-head { color: var(--text-muted); background: none; }
   }
+
+  /* ---- refinement 2026-12-08 (2): calmer motion, smooth page changes, quiet hovers, C.C brand ----
+     Rule of thumb: hover = slightly darker + about 3% bigger over 0.25s, no lift, no bounce. Press = shrink a little and spring back.
+     Arrivals (page, panel, message) use a smooth ease with no overshoot; only presses and the cat's status use the spring. */
+  :root { --ease-smooth: cubic-bezier(.22, 1, .36, 1); --hover-t: .25s var(--ease-smooth); }
+
+  /* brand: the name, with the cat sitting right beside it */
+  .brand { display: inline-flex; align-items: flex-end; gap: 6px; text-decoration: none; color: var(--text); padding: 0 4px 0 0; }
+  .brand-name { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; padding-bottom: 3px; transition: color var(--hover-t); }
+  .brand-cat { display: inline-block; }
+  .brand-cat .mascot { width: 34px; height: auto; display: block; filter: none; }
+  .brand-cat { margin-bottom: -4px; }
+  .brand-cat .copa-body .mascot { filter: drop-shadow(0 3px 3px rgba(10,40,50,.18)); }
+  .brand:hover .brand-name { color: #000; }
+
+  /* page changes: the header stays; the page underneath cross-fades and rises 6px */
+  .topbar { view-transition-name: topbar; }
+  ::view-transition-old(root) { animation: page-out .18s ease-in both; }
+  ::view-transition-new(root) { animation: page-in .42s var(--ease-smooth) both; }
+  ::view-transition-group(topbar) { animation-duration: .3s; }
+  @keyframes page-out { to { opacity: 0; } }
+  @keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .view:not([hidden]) { animation: page-in .42s var(--ease-smooth) both; }
+  @supports (view-transition-name: none) { .view:not([hidden]) { animation: none; } }
+  [data-sub]:not([hidden]) { animation: page-in .35s var(--ease-smooth) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .turn, .chip { animation: rise .45s var(--ease-smooth) both; }
+  body:not(.home-mode) .chat-panel:not([hidden]) { animation: panel-in .45s var(--ease-smooth) both; }
+  @keyframes panel-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .welcome .copa { animation: cat-enter 1s var(--ease-smooth) both; }
+  @keyframes cat-enter { from { opacity: 0; transform: translateY(-14px) scale(.92); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+  .welcome h2 { animation: page-in .6s .12s var(--ease-smooth) both; }
+  body.home-mode .chat-panel:has(#chatLog > .welcome) .chat-foot { animation: page-in .6s .2s var(--ease-smooth) both; }
+
+  /* the cat elsewhere: barely moving */
+  .mascot-thinking { animation: cat-sway 2.8s ease-in-out infinite; }
+  @keyframes cat-sway { 0%, 100% { transform: rotate(-1.5deg); } 50% { transform: rotate(1.5deg); } }
+  .avatar.thinking .av-head { animation: head-tilt 2s ease-in-out infinite; }
+  @keyframes head-tilt { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+
+  /* hovers: a shade darker and a touch bigger */
+  .nav-item, .menu-list .nav-item, .tab, .btn, .ichip, .agent-toggle, .chat-prompts .prompt, #sendBtn.send, .key-btn, .link-btn, .h-sugg {
+    transition: transform var(--hover-t), color var(--hover-t), background-color var(--hover-t), border-color var(--hover-t); }
+  .nav-item:hover, .menu-list .nav-item:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); transform: scale(1.04); }
+  .menu-list .nav-item[aria-current="page"]:hover { background: var(--panel); }
+  .tab:hover { color: var(--text); transform: scale(1.04); }
+  .btn:hover { transform: scale(1.03); background: color-mix(in srgb, var(--text) 7%, transparent); }
+  .btn.primary:hover, .agent-toggle:hover { background: #000; transform: scale(1.03); }
+  .ichip:hover { transform: scale(1.03); border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
+  .chat-prompts .prompt:hover { transform: scale(1.03); border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
+  .chat-prompts .prompt:hover .prompt-t { color: #000; }
+  #sendBtn.send:hover { background: #000; transform: scale(1.06); }
+  .key-btn:hover, .link-btn:hover { color: var(--text); transform: scale(1.04); }
+  a.card:hover, .card.clickable:hover { transform: none; border-color: color-mix(in srgb, var(--text) 28%, var(--line)); }
+  .h-news a, .goal .row-title a, .tl-name a { transition: color var(--hover-t); }
+  .h-news a:hover, .goal .row-title a:hover, .tl-name a:hover { color: #000; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent); }
+  .nav-item:active, .tab:active, .btn:active, .ichip:active, .agent-toggle:active, .chat-prompts .prompt:active,
+  #sendBtn.send:active, .key-btn:active, .link-btn:active { transform: scale(.96); transition: transform .12s ease-out; }
+
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(topbar) { animation: none !important; }
+    .nav-item:hover, .tab:hover, .btn:hover, .ichip:hover, .agent-toggle:hover, .chat-prompts .prompt:hover, #sendBtn.send:hover, .key-btn:hover, .link-btn:hover { transform: none; }
+  }
 </style>
 </head>
 <body>
@@ -953,7 +1016,7 @@
 <div class="app">
   <div class="main">
     <header class="topbar">
-      <div class="brand"><span class="logo" aria-hidden="true"><img src="assets/mascot/cat-head.png" alt="" draggable="false"></span><span class="brand-name">커리어 코파일럿</span></div>
+      <a class="brand" href="#/home" aria-label="C.C 홈"><span class="brand-name">C.C</span><span class="brand-cat" id="brandCat"><img class="mascot" src="assets/mascot/cat-mascot.png" alt="" aria-hidden="true" draggable="false"></span></a>
         <nav class="menu-list" id="menu" aria-label="주 메뉴">
           <button class="nav-item" type="button" data-nav="home"><svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>홈</button>
           <button class="nav-item" type="button" data-nav="overview"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg>대시보드</button>
@@ -1119,22 +1182,25 @@
 <div id="debugPanel"></div>
 
 <script>
-// 코파 stage: a tiny spring engine (Framer Motion's default spring, stiffness 260 / damping 20, mass 1) in plain JS.
-// Copa.mount(el, {tilt}) wraps whatever mascot markup el holds; Copa.setStatus('idle'|'listening'|'thinking'|'responding') drives every mounted stage.
+// 코파 stage: plain-JS springs. Two feels, so motion stays calm:
+//   snappy (stiffness 260 / damping 20, Framer Motion's default) only for a press and a status change;
+//   soft (stiffness 90 / damping 19, about critically damped, no overshoot) for following the cursor, breathing and light.
+// Copa.mount(el, {tilt, amp, glow}) wraps whatever mascot markup el holds; Copa.setStatus('idle'|'listening'|'thinking'|'responding') drives every stage.
 (function () {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  const K = 260, C = 20;
-  function spring(v) { return { x: v, v: 0, to: v }; }
-  function step(s, dt) { const a = -K * (s.x - s.to) - C * s.v; s.v += a * dt; s.x += s.v * dt; }
+  const SNAP = [260, 20], SOFT = [90, 19];
+  function spring(v, kc) { return { x: v, v: 0, to: v, k: kc[0], c: kc[1] }; }
+  function step(s, dt) { const a = -s.k * (s.x - s.to) - s.c * s.v; s.v += a * dt; s.x += s.v * dt; }
   const STATUS = {
-    idle:       { scale: 1,    glow: 0.35, pulse: 0, hop: 0 },
-    listening:  { scale: 1.04, glow: 0.5,  pulse: 0, hop: 0 },
-    thinking:   { scale: 1.05, glow: 0.3,  pulse: 1, hop: 1 },
-    responding: { scale: 1,    glow: 0.75, pulse: 0, hop: 0 },
+    idle:       { scale: 1,    glow: 0.3,  pulse: 0, bob: 0 },
+    listening:  { scale: 1.03, glow: 0.45, pulse: 0, bob: 0 },
+    thinking:   { scale: 1.04, glow: 0.25, pulse: 1, bob: 1 },
+    responding: { scale: 1,    glow: 0.6,  pulse: 0, bob: 0 },
   };
+  const BREATH = (2 * Math.PI) / 4.6;   // one slow breath every 4.6s
   let status = "idle";
   const stages = new Set();
-  let mx = -1e4, my = -1e4, raf = 0, last = 0;
+  let mx = -1e4, my = -1e4, lastMove = 0, raf = 0, last = 0;
 
   function mount(host, opts) {
     if (!host || host.querySelector(".copa")) return;
@@ -1144,15 +1210,17 @@
     const pulse = document.createElement("span"); pulse.className = "copa-pulse";
     const body = document.createElement("span"); body.className = "copa-body";
     while (host.firstChild) body.appendChild(host.firstChild);
-    wrap.append(glow, pulse, body); host.appendChild(wrap);
-    const st = { wrap, glow, pulse, pl: spring(0), body, tilt: opts.tilt !== false, amp: opts.amp ?? 5, phase: Math.random() * 6,
-      sc: spring(STATUS[status].scale), press: spring(1), rx: spring(0), ry: spring(0), y: spring(0), gl: spring(0) };
-    body.addEventListener("pointerdown", () => { st.press.to = 0.92; });
-    const up = () => { if (st.press.to !== 1) { st.press.to = 1; st.press.v += 2.5; } };
+    if (opts.glow === false) wrap.append(body); else wrap.append(glow, pulse, body);
+    host.appendChild(wrap);
+    const st = { wrap, glow, pulse, body, tilt: opts.tilt !== false, amp: opts.amp ?? 3, phase: Math.random() * 6,
+      sc: spring(STATUS[status].scale, SNAP), press: spring(1, SNAP),
+      rx: spring(0, SOFT), ry: spring(0, SOFT), y: spring(0, SOFT), gl: spring(0, SOFT), pl: spring(0, SOFT) };
+    body.addEventListener("pointerdown", () => { st.press.to = 0.93; });
+    const up = () => { if (st.press.to !== 1) { st.press.to = 1; st.press.v += 1.2; } };
     body.addEventListener("pointerup", up); body.addEventListener("pointerleave", up); body.addEventListener("pointercancel", up);
     stages.add(st); applyStatus(st); kick();
   }
-  function applyStatus(st) { st.sc.to = STATUS[status].scale; if (STATUS[status].hop) st.sc.v += 1.2; }
+  function applyStatus(st) { st.sc.to = STATUS[status].scale; }
   function setStatus(next) {
     if (!STATUS[next] || next === status) return;
     status = next; stages.forEach(applyStatus); kick();
@@ -1160,37 +1228,44 @@
   function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
   function frame(now) {
     raf = 0;
-    let dt = Math.min((now - last) / 1000, 1 / 20); last = now;
-    const t = now / 1000, S = STATUS[status];
+    const dt = Math.min((now - last) / 1000, 1 / 20); last = now;
+    const t = now / 1000, S = STATUS[status], still = now - lastMove > 4000;
     stages.forEach((st) => {
       if (!st.wrap.isConnected) { stages.delete(st); return; }
-      if (reduce.matches) { st.body.style.transform = ""; st.glow.style.opacity = S.glow; return; }
-      // mouse tilt: within ~2.5 mascot-widths the head turns toward the cursor, up to 14°
+      if (reduce.matches) { st.body.style.transform = ""; st.glow.style.opacity = S.glow; st.pulse.style.opacity = 0; return; }
+      let tx = 0, ty = 0;
       if (st.tilt) {
         const r = st.wrap.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        const reach = Math.max(r.width * 2.5, 220), dx = (mx - cx) / reach, dy = (my - cy) / reach;
-        const near = Math.hypot(dx, dy) < 1.3;
-        st.ry.to = near ? Math.max(-1, Math.min(1, dx)) * 14 : 0;
-        st.rx.to = near ? Math.max(-1, Math.min(1, -dy)) * 14 : 0;
+        const reach = Math.max(r.width * 3, 260), dx = (mx - cx) / reach, dy = (my - cy) / reach;
+        if (!still && Math.hypot(dx, dy) < 1.4) {
+          // look toward the cursor: a head turn of at most 7° sideways, 5° up/down
+          ty = Math.max(-1, Math.min(1, dx)) * 7; tx = Math.max(-1, Math.min(1, -dy)) * 5;
+        } else {
+          // nobody pointing: glance around slowly, a few degrees, never in a loop you can spot
+          ty = 3 * Math.sin(t * 0.31 + st.phase) + 1.5 * Math.sin(t * 0.73 + st.phase * 2);
+          tx = 1.5 * Math.sin(t * 0.47 + st.phase);
+        }
       }
-      // float: breathing bob; thinking adds a small springy hop every ~1.2s
-      st.y.to = Math.sin(t * 1.6 + st.phase) * st.amp + (S.hop ? -Math.max(0, Math.sin(t * 5.2)) * st.amp * 0.8 : 0);
-      st.gl.to = S.glow;
-      st.pl.to = S.pulse ? 0.25 + (Math.sin(t * 3.4) * 0.5 + 0.5) * 0.6 : 0;
-      // integrate in 1/120s substeps so the stiff spring stays stable on slow frames
+      st.ry.to = ty; st.rx.to = tx;
+      // breathing float; while thinking, a soft bob on top (the soft spring rounds it off, so it never snaps)
+      const breath = Math.sin(t * BREATH + st.phase);
+      st.y.to = breath * st.amp + (S.bob ? -Math.abs(Math.sin(t * 3.2)) * st.amp * 0.7 : 0);
+      st.gl.to = S.glow + breath * 0.05;
+      st.pl.to = S.pulse ? 0.35 + (Math.sin(t * 2.4) * 0.5 + 0.5) * 0.45 : 0;
       for (let left = dt; left > 0; left -= 1 / 120) {
         const h = Math.min(left, 1 / 120);
         step(st.sc, h); step(st.press, h); step(st.rx, h); step(st.ry, h); step(st.y, h); step(st.gl, h); step(st.pl, h);
       }
+      const scale = st.sc.x * st.press.x * (1 + breath * 0.008);
       st.body.style.transform = "translateY(" + st.y.x.toFixed(2) + "px) rotateX(" + st.rx.x.toFixed(2) + "deg) rotateY(" +
-        st.ry.x.toFixed(2) + "deg) scale(" + (st.sc.x * st.press.x).toFixed(4) + ")";
+        st.ry.x.toFixed(2) + "deg) rotateZ(" + (st.ry.x * 0.12).toFixed(2) + "deg) scale(" + scale.toFixed(4) + ")";
       st.glow.style.opacity = Math.max(0, st.gl.x).toFixed(3);
       st.pulse.style.opacity = Math.max(0, st.pl.x).toFixed(3);
-      st.pulse.style.transform = "rotate(" + (t * 40 % 360).toFixed(1) + "deg) scale(" + (1 + st.pl.x * 0.12).toFixed(3) + ")";
+      st.pulse.style.transform = "rotate(" + (t * 24 % 360).toFixed(1) + "deg) scale(" + (1 + st.pl.x * 0.08).toFixed(3) + ")";
     });
     if (stages.size && !document.hidden) raf = requestAnimationFrame(frame);
   }
-  addEventListener("pointermove", (e) => { mx = e.clientX; my = e.clientY; }, { passive: true });
+  addEventListener("pointermove", (e) => { mx = e.clientX; my = e.clientY; lastMove = performance.now(); }, { passive: true });
   document.addEventListener("pointerleave", () => { mx = my = -1e4; });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
   window.Copa = { mount, setStatus, get status() { return status; } };
@@ -1299,10 +1374,11 @@
       "<p>진로·직업, 시험 일정, 저장해 둔 노트까지 편하게 물어보세요.</p>";
     chatLog.appendChild(card);
     showingWelcome = true;
-    window.Copa.mount(card.querySelector(".avatar"), { amp: 6 });
+    window.Copa.mount(card.querySelector(".avatar"), { amp: 3.5 });
   }
   renderWelcomeCard();
-  window.Copa.mount(document.getElementById("headCopa"), { tilt: false, amp: 1.5 });
+  window.Copa.mount(document.getElementById("headCopa"), { tilt: false, amp: 1 });
+  window.Copa.mount(document.getElementById("brandCat"), { amp: 0.8, glow: false });
 
   function resetConversation() {
     setConversationId("");
@@ -1923,8 +1999,19 @@
   document.getElementById("closeChatBtn").addEventListener("click", () => setChatOpen(false));
   agentToggle.addEventListener("click", () => setChatOpen(chatPanel.hidden));
   document.getElementById("scrim").addEventListener("click", () => setChatOpen(false));
+  // Page changes cross-fade (View Transitions API); browsers without it get the CSS fade-rise on .view.
   function go(name, push) {
     if (name === "assistant") { setChatOpen(true); return; }
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (document.startViewTransition && !calm && !go.busy && document.visibilityState === "visible") {
+      go.busy = true;
+      const vt = document.startViewTransition(() => goNow(name, push));
+      vt.finished.finally(() => { go.busy = false; });
+      return;
+    }
+    goNow(name, push);
+  }
+  function goNow(name, push) {
     if (name === "schedule") { name = "overview"; setSub("calendar"); }  // 달력 moved under 대시보드
     if (!VIEWS[name]) name = "home";
     views.forEach((v) => { v.hidden = v.dataset.view !== name; });
@@ -1936,7 +2023,7 @@
       if (n.dataset.nav === name) n.setAttribute("aria-current", "page");
       else n.removeAttribute("aria-current");
     });
-    document.title = VIEWS[name] + " · 커리어 코파일럿";
+    document.title = VIEWS[name] + " · C.C";
     if (push !== false && location.hash !== "#/" + name) history.pushState(null, "", "#/" + name);
     window.scrollTo(0, 0);
   }
