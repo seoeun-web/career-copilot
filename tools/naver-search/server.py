@@ -554,11 +554,18 @@ class SearchHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         # Dify API 도구는 application/json 응답을 JSON 메시지와 텍스트 메시지로 두 번 넘겨 모델이 같은 결과를 두 번 본다
-        # ("tool response: {...}.{...}"). 같은 JSON을 text/plain으로 보내 한 번만 전달되게 한다 (fetch_page /fetch/text와 같은 방법).
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        # ("tool response: {...}.{...}"). Dify에는 같은 JSON을 text/plain으로 보내 한 번만 전달되게 한다 (fetch_page /fetch/text와 같은 방법).
+        self.send_header("Content-Type", f"{'application/json' if self._full() else 'text/plain'}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _full(self) -> bool:
+        """내부 호출(home.py·approve_domain.py)은 X-Full-Response: 1로 줄이지 않은 응답(언론사링크·도메인 등)을 받는다."""
+        return self.headers.get("X-Full-Response") == "1"
+
+    def _out(self, result: dict) -> dict:
+        return result if self._full() else slim(result)
 
     def do_POST(self) -> None:
         if self.path not in ("/search", "/search/global"):
@@ -577,11 +584,11 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/search/global":
-            self._send_json(200, slim(mark_official(web_search_global(data.get("query"), data.get("max_results", GLOBAL_DEFAULT_RESULTS)))))
+            self._send_json(200, self._out(mark_official(web_search_global(data.get("query"), data.get("max_results", GLOBAL_DEFAULT_RESULTS)))))
             return
         self._send_json(
             200,
-            slim(mark_official(naver_search(
+            self._out(mark_official(naver_search(
                 query=data.get("query"),
                 kind=data.get("kind", "web"),
                 display=data.get("display", DEFAULT_DISPLAY),
