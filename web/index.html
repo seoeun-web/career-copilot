@@ -789,6 +789,18 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
   @media (prefers-reduced-motion: reduce) { .tl-today, #composer:has(#queryInput:placeholder-shown) .cursor { animation: none !important; } }
+
+  /* 코파 stage (2026-12-08): spring-driven float / tilt / squish + status glow, all from JS (no CSS animation, which the flat rules switch off).
+     The glow is the second allowed soft light after the today line; violet only, it says "the agent is working". */
+  .copa { position: relative; display: inline-grid; place-items: center; perspective: 600px; touch-action: manipulation; }
+  .copa-glow { position: absolute; inset: 8%; border-radius: 50%; background: var(--accent); filter: blur(22px); opacity: 0; pointer-events: none; }
+  .copa-body { position: relative; display: block; will-change: transform; transform-style: preserve-3d; cursor: pointer; user-select: none; -webkit-user-drag: none; }
+  .copa-body .mascot { pointer-events: none; }
+  .chat-head .copa { width: 30px; height: 30px; margin-right: 2px; }
+  .chat-head .copa .mascot { width: 30px; }
+  .chat-head .copa-glow { filter: blur(9px); inset: 0; }
+  body.home-mode .chat-head .copa { margin-right: auto; }
+  body.home-mode .chat-panel:has(#chatLog > .welcome) .chat-head .copa { display: none; }
 </style>
 </head>
 <body>
@@ -957,6 +969,7 @@
 <!-- Agent panel: docked on the right from 1024px, a drawer over the page below that -->
 <aside class="chat-panel" id="chatPanel" aria-label="커리어 에이전트" hidden>
   <div class="chat-head">
+    <span id="headCopa"><img class="mascot" src="assets/mascot/avatar.svg" alt="" aria-hidden="true"></span>
     <span class="dot ok" id="agentDot" aria-hidden="true"></span>
     <h2>커리어 에이전트</h2><span class="mono dim" id="agentState">online</span>
     <button id="newChatBtn" class="btn sm ghost" type="button">새 대화</button>
@@ -977,6 +990,80 @@
 </aside>
 <div id="debugPanel"></div>
 
+<script>
+// 코파 stage: a tiny spring engine (Framer Motion's default spring, stiffness 260 / damping 20, mass 1) in plain JS.
+// Copa.mount(el, {tilt}) wraps whatever mascot markup el holds; Copa.setStatus('idle'|'listening'|'thinking'|'responding') drives every mounted stage.
+(function () {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const K = 260, C = 20;
+  function spring(v) { return { x: v, v: 0, to: v }; }
+  function step(s, dt) { const a = -K * (s.x - s.to) - C * s.v; s.v += a * dt; s.x += s.v * dt; }
+  const STATUS = {
+    idle:       { scale: 1,    glow: 0.16, pulse: 0,    hop: 0 },
+    listening:  { scale: 1.04, glow: 0.24, pulse: 0,    hop: 0 },
+    thinking:   { scale: 1.05, glow: 0.34, pulse: 0.22, hop: 1 },
+    responding: { scale: 1,    glow: 0.42, pulse: 0,    hop: 0 },
+  };
+  let status = "idle";
+  const stages = new Set();
+  let mx = -1e4, my = -1e4, raf = 0, last = 0;
+
+  function mount(host, opts) {
+    if (!host || host.querySelector(".copa")) return;
+    opts = opts || {};
+    const wrap = document.createElement("span"); wrap.className = "copa"; wrap.setAttribute("aria-hidden", "true");
+    const glow = document.createElement("span"); glow.className = "copa-glow";
+    const body = document.createElement("span"); body.className = "copa-body";
+    while (host.firstChild) body.appendChild(host.firstChild);
+    wrap.append(glow, body); host.appendChild(wrap);
+    const st = { wrap, glow, body, tilt: opts.tilt !== false, amp: opts.amp ?? 5, phase: Math.random() * 6,
+      sc: spring(STATUS[status].scale), press: spring(1), rx: spring(0), ry: spring(0), y: spring(0), gl: spring(0) };
+    body.addEventListener("pointerdown", () => { st.press.to = 0.92; });
+    const up = () => { if (st.press.to !== 1) { st.press.to = 1; st.press.v += 2.5; } };
+    body.addEventListener("pointerup", up); body.addEventListener("pointerleave", up); body.addEventListener("pointercancel", up);
+    stages.add(st); applyStatus(st); kick();
+  }
+  function applyStatus(st) { st.sc.to = STATUS[status].scale; if (STATUS[status].hop) st.sc.v += 1.2; }
+  function setStatus(next) {
+    if (!STATUS[next] || next === status) return;
+    status = next; stages.forEach(applyStatus); kick();
+  }
+  function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+  function frame(now) {
+    raf = 0;
+    let dt = Math.min((now - last) / 1000, 1 / 20); last = now;
+    const t = now / 1000, S = STATUS[status];
+    stages.forEach((st) => {
+      if (!st.wrap.isConnected) { stages.delete(st); return; }
+      if (reduce.matches) { st.body.style.transform = ""; st.glow.style.opacity = S.glow; return; }
+      // mouse tilt: within ~2.5 mascot-widths the head turns toward the cursor, up to 14°
+      if (st.tilt) {
+        const r = st.wrap.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const reach = Math.max(r.width * 2.5, 220), dx = (mx - cx) / reach, dy = (my - cy) / reach;
+        const near = Math.hypot(dx, dy) < 1.3;
+        st.ry.to = near ? Math.max(-1, Math.min(1, dx)) * 14 : 0;
+        st.rx.to = near ? Math.max(-1, Math.min(1, -dy)) * 14 : 0;
+      }
+      // float: breathing bob; thinking adds a small springy hop every ~1.2s
+      st.y.to = Math.sin(t * 1.6 + st.phase) * st.amp + (S.hop ? -Math.max(0, Math.sin(t * 5.2)) * st.amp * 0.8 : 0);
+      st.gl.to = S.glow + (S.pulse ? (Math.sin(t * 3.4) * 0.5 + 0.5) * S.pulse : 0);
+      // integrate in 1/120s substeps so the stiff spring stays stable on slow frames
+      for (let left = dt; left > 0; left -= 1 / 120) {
+        const h = Math.min(left, 1 / 120);
+        step(st.sc, h); step(st.press, h); step(st.rx, h); step(st.ry, h); step(st.y, h); step(st.gl, h);
+      }
+      st.body.style.transform = "translateY(" + st.y.x.toFixed(2) + "px) rotateX(" + st.rx.x.toFixed(2) + "deg) rotateY(" +
+        st.ry.x.toFixed(2) + "deg) scale(" + (st.sc.x * st.press.x).toFixed(4) + ")";
+      st.glow.style.opacity = Math.max(0, st.gl.x).toFixed(3);
+    });
+    if (stages.size && !document.hidden) raf = requestAnimationFrame(frame);
+  }
+  addEventListener("pointermove", (e) => { mx = e.clientX; my = e.clientY; }, { passive: true });
+  document.addEventListener("pointerleave", () => { mx = my = -1e4; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
+  window.Copa = { mount, setStatus, get status() { return status; } };
+})();
+</script>
 <script src="calendar.js"></script>
 <script>
 (function () {
@@ -1080,8 +1167,10 @@
       "<p>진로·직업, 시험 일정, 저장해 둔 노트까지 편하게 물어보세요.</p>";
     chatLog.appendChild(card);
     showingWelcome = true;
+    window.Copa.mount(card.querySelector(".avatar"), { amp: 6 });
   }
   renderWelcomeCard();
+  window.Copa.mount(document.getElementById("headCopa"), { tilt: false, amp: 1.5 });
 
   function resetConversation() {
     setConversationId("");
@@ -1300,6 +1389,7 @@
       // still showing so it doesn't flash blank before real text.
       if (!delta && ctx.showingPlaceholder) return;
       clearThinkingPlaceholder(ctx);
+      window.Copa.setStatus("responding");
       answer += delta;
       ctx.bubble.innerHTML = render(replaceCalendarBlocks(answer));
       scrollChat();
@@ -1612,6 +1702,7 @@
       if (window.App.setHomeOpen) window.App.setHomeOpen(false);
     }
     addUserTurn(query);
+    window.Copa.setStatus("thinking");
     const ctx = createAssistantTurn();
     chatTurns++;
     const stChat = document.getElementById("stChat");
@@ -1628,6 +1719,7 @@
       ctx.content.appendChild(bubble);
     } finally {
       stopThinkingAvatar(ctx);
+      window.Copa.setStatus("idle");
       sending = false;
       sendBtn.disabled = false;
       queryInput.focus();
@@ -1643,6 +1735,8 @@
     queryInput.style.height = Math.min(queryInput.scrollHeight, 160) + "px";
   }
   queryInput.addEventListener("input", autosize);
+  // the hero mascot leans in while the user types
+  queryInput.addEventListener("input", () => { if (!sending) window.Copa.setStatus(queryInput.value.trim() ? "listening" : "idle"); });
   queryInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();

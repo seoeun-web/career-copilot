@@ -31,3 +31,9 @@ World: **lavender morning** — airy lilac light, white paper surfaces, one conf
 
 ## Motion
 One authored moment: the welcome cat rises out of a blur and the greeting follows. Elsewhere only: turn entrance (8px rise), view switch (6px rise), hover lifts on cards/prompts, press scale on buttons. Ease `cubic-bezier(.16,1,.3,1)`. `prefers-reduced-motion` disables all animation and transitions.
+
+## 코파 stage (2026-12-08)
+Spring motion in plain JS (`window.Copa`, stiffness 260 / damping 20, Framer Motion's default feel), because the flat rules switch CSS animation off.
+- Mounted on the home hero mascot (float + 3D tilt toward the cursor + tap squish 0.92) and a small chat-head mascot (float + glow only).
+- Status from the chat: `idle` (soft glow) → `listening` while typing (scale 1.04) → `thinking` on send (scale 1.05, hop, glow pulse) → `responding` on the first answer token (scale 1, steady glow) → `idle`.
+- The glow is the second allowed soft light after the today line; violet only (no new color). Off under reduced motion.
