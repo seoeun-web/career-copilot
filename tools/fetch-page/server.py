@@ -850,6 +850,28 @@ def parse_page(html_text: str) -> PageParser:
 
 TEXT_MAX_CHARS = 120
 
+ALWAYS_RE = re.compile(r"상시|연중|수시")
+ALWAYS_MAX = 3  # sentences
+ALWAYS_CHARS = 200
+
+
+def always_sentences(pages) -> list[str]:
+    """날짜를 못 찾은 페이지에서 '상시·연중·수시'가 들어간 문장(최대 3개, 원문 그대로). 판단은 에이전트가 한다."""
+    out = []
+    for page in pages:
+        if page is None or not hasattr(page, "grouped_lines"):
+            continue
+        lines = [ln for _, ln, _popup in page.grouped_lines()]
+        lines += [" ".join(c["text"] for c in row) for t in page.tables for row in t["rows"]]  # 표 칸은 본문 흐름에 없다
+        for line in lines:
+            for sent in re.split(r"(?<=[.!?])\s+", line):
+                sent = sent.strip()[:ALWAYS_CHARS]
+                if ALWAYS_RE.search(sent) and sent not in out:
+                    out.append(sent)
+                    if len(out) >= ALWAYS_MAX:
+                        return out
+    return out
+
 
 def clip_text(line: str, pos: int, end_pos: int) -> str:
     """An event's `text`: the whole line/cell when short, else ~50 chars on
@@ -3145,6 +3167,10 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         elif not complete and best["exam_matched"] and (dated := [d for ev in events if (d := _event_date(ev))]) \
                 and not any(d >= today for d in dated):
             result["status"] = "다가오는 일정 없음"  # right exam, but no date today or later (연도 없는 날짜는 판단하지 않음)
+    if not capped_events and (hints := always_sentences([best.get("page")] + [p.get("page") for p in ex.pages if p is not best])):
+        result["always_hints"] = hints
+        result["next_action"] = ("날짜 일정은 못 찾았지만 본문에 '상시·연중·수시' 표현이 있음(always_hints, 원문). "
+                                 "상시·수시 접수 시험인지 이 문장으로 판단하고, 그렇다면 날짜 대신 공식 접수 페이지에서 날짜·시험장을 골라 접수하라고 안내할 것.")
     if exam_name:
         result["exam_matched"] = best["exam_matched"]
     if final_url != url and final_url != start_url:

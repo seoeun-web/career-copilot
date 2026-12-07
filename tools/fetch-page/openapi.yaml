@@ -293,6 +293,7 @@ paths:
                             fact; tell the user to check the page.
                   rounds_truncated: { type: boolean, description: True when more than 10 rounds had upcoming dates. }
                   total_rounds: { type: integer, description: Only with rounds_truncated — rounds before the 10 cap. }
+                  always_hints: { type: array, items: { type: string }, description: "Only when no date was found — up to 3 sentences (verbatim) containing 상시/연중/수시, so the agent can tell an always-open exam. Comes with next_action." }
                   links:
                     type: array
                     maxItems: 8
