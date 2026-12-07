@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """Dify 대화 API만 밖으로 여는 게이트웨이 (Cloudflare 터널 → 이 서버 → 로컬 Dify).
 
-Dify 전체(관리 콘솔·로그인·설치 화면)를 터널로 열지 않기 위해 POST /v1/chat-messages 하나만
-통과시킨다. 인증은 Dify가 한다 (요청의 Authorization: Bearer app-… 키). 127.0.0.1에만 열린다.
+Dify 전체(관리 콘솔·로그인·설치 화면)를 터널로 열지 않기 위해 POST /v1/chat-messages와
+그 생성 중지(POST /v1/chat-messages/<task_id UUID>/stop)만 통과시킨다. 인증은 Dify가 한다 (요청의 Authorization: Bearer app-… 키). 127.0.0.1에만 열린다.
 `python3 gateway.py [--port 8790] [--upstream http://localhost]`
 """
 import argparse
+import re
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ALLOWED = {("POST", "/v1/chat-messages")}
+STOP = re.compile(r"/v1/chat-messages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/stop")
+
+
+def allowed(method: str, path: str) -> bool:
+    path = path.split("?")[0]
+    return method == "POST" and (path == "/v1/chat-messages" or STOP.fullmatch(path) is not None)
+
+
 MAX_BODY = 128 * 1024  # 홈페이지 입력 한도 2만 자 × 한글 3바이트 + 노션 안내문
 UPSTREAM = "http://localhost"
 
@@ -25,7 +33,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _handle(self):
-        if (self.command, self.path.split("?")[0]) not in ALLOWED:
+        if not allowed(self.command, self.path):
             return self._deny(404, "not found")
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer app-"):
