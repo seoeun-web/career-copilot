@@ -865,7 +865,13 @@ def parse_page(html_text: str) -> PageParser:
 
 
 TEXT_MAX_CHARS = 120
-PAGE_TEXT_MAX = 3000  # 날짜 없는 페이지에서 돌려줄 본문 글자 수 (page_text)
+PAGE_TEXT_MAX = 3000
+DATES_ENOUGH = ("q-net.or.kr", "kuksiwon.or.kr")  # 일정 추출이 충분한 곳: 다가오는 일정을 다 찾으면 본문은 안 붙인다 (2026-12-07 사용자 결정)
+
+
+def wants_page_text(complete: bool, url: str) -> bool:
+    """다가오는 일정을 다 못 찾았거나, DATES_ENOUGH 밖 도메인(수수료·합격기준이 표에만 있는 곳)이면 본문을 붙인다."""
+    return not complete or not _od.host_in(urllib.parse.urlsplit(url).hostname or "", DATES_ENOUGH)  # 날짜 없는 페이지에서 돌려줄 본문 글자 수 (page_text)
 MENU_LINE_MAX = 25  # 이보다 짧고 줄 전체가 링크 글자면 메뉴 줄로 본다 (read_text)
 
 
@@ -3164,7 +3170,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         elif not complete and best["exam_matched"] and (dated := [d for ev in events if (d := _event_date(ev))]) \
                 and not any(d >= today for d in dated):
             result["status"] = "다가오는 일정 없음"  # right exam, but no date today or later (연도 없는 날짜는 판단하지 않음)
-    if not complete:  # 다가오는 일정을 다 못 찾았으면 요청한 페이지 본문(메뉴·푸터 빼고 표 포함)을 앞부분만 함께 준다
+    if wants_page_text(complete, final_url or url):  # 요청한 페이지 본문(메뉴·푸터 빼고 표 포함)을 앞부분만 함께 준다
         # (비공식 출처면 official_gate가 날짜를 비우므로, 수수료·합격기준·자격 구분 같은 본문은 이것뿐이다)
         req = next((p for p in ex.pages if p.get("url") in (url, start_url) and p.get("page") is not None), best)
         if req.get("page") is not None and hasattr(req["page"], "read_text") and (txt := req["page"].read_text()):
