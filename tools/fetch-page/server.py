@@ -1868,7 +1868,8 @@ class _Explorer:
         # read failure — the route must not be overwritten because of it),
         # or "no_upcoming" (read fine, no upcoming date — kept, explored again).
         self.learned_state: str | None = None
-        self.skipped: str | None = None   # A: "board_post" when exploration was skipped
+        self.skipped: str | None = None   # A: "board_post" / "seed_no_upcoming" when exploration was skipped
+        self.seed_note = ""
         self.stopped: str | None = None   # F: "time" when the budget ran out before a complete page
 
     # -- helpers --
@@ -2167,6 +2168,17 @@ class _Explorer:
             method = "headless" if route["method"] == "headless" else "html"
             rec = self.make_page(route["url"], route["url"], method, events, page, page.page_title, learned=True)
             self.add_links(page.links, route["url"])
+        if route.get("seed"):
+            rec["exam_matched"] = True  # 사람이 확인한 그 시험의 페이지 (국시원은 직종명을 JS로 넣어 HTML로는 못 맞춘다)
+            rec["seed"] = True
+            # 시작 경로 페이지가 답: 사이트 탐색은 하지 않는다. 시험일이 모두 지났으면 공고 목록 안내만 붙인다.
+            if not rec["events"] or _last_round(rec["events"], self.today):
+                self.learned_state = self.skipped = "seed_no_upcoming"
+                self.seed_note = route.get("next_action", "")
+            else:
+                self.learned_state = self.skipped = "seed"
+            self.pages.append(rec)
+            return rec
         if not rec["usable"]:
             # 다가오는 일정이 없음: 경로(일정 안내·공고 목록 페이지)는 두고 다시 탐색한다.
             # 성공 시각은 갱신하지 않으므로, 90일 동안 한 번도 쓸모가 없으면 get_learned_route가 지운다.
@@ -2462,6 +2474,39 @@ def learned_route_key(exam_name: str) -> str:
             toks.append(t)
     base = [t for t in toks if not _ROUTE_QUAL_RE.match(t)]
     return " ".join(base + sorted(t for t in toks if _ROUTE_QUAL_RE.match(t))) or (exam_name or "").strip()
+
+
+# 시작 경로: 사람이 확인해 넣은 시험별 공식 일정 페이지(config/seed_routes.json). 학습 경로보다 먼저 쓴다.
+# 그 사이트 주소로 물었거나 주소 없이 시험명만 물었을 때만 쓴다(다른 사이트를 물었는데 국시원을 읽지 않게).
+SEED_ROUTES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "seed_routes.json")
+
+
+def _load_seed_routes() -> dict[str, dict]:
+    try:
+        with open(SEED_ROUTES_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    out = {}
+    for site in data.get("sites", []):
+        for exam, url in site.get("routes", {}).items():
+            out[learned_route_key(exam)] = {"exam_name": exam, "url": url, "method": "html", "seed": True,
+                                            "domain": site["domain"], "next_action": site.get("no_upcoming_next_action", "")}
+    return out
+
+
+SEED_ROUTES = _load_seed_routes()
+
+
+def get_seed_route(exam_name: str, start_url: str | None) -> dict | None:
+    route = SEED_ROUTES.get(learned_route_key(exam_name or ""))
+    if route is None:
+        return None
+    if start_url:
+        host = urllib.parse.urlsplit(start_url).hostname or ""
+        if derive_base_domain(host) != route["domain"] or is_board_post(start_url):
+            return None  # 다른 사이트, 또는 공고 글 하나를 직접 연 경우(그 글 본문이 필요하다)
+    return dict(route)
 
 
 LEARNED_ROUTE_MAX_AGE_DAYS = 90  # 마지막으로 성공한 지 이보다 오래된 경로는 쓰지 않고 지운다
@@ -2826,7 +2871,7 @@ def fetch_page(url, source_type: str | None = None, exam_name: str | None = None
     """retry=True: a 실패 사례 re-check (run_sites.py / weekly_report.py) —
     a failure isn't counted again; a full success still resolves it."""
     if not url:  # 주소 없이 시험명만: 예전에 찾은 출처(학습된 경로)를 읽는다. 없으면 검색하라고 알린다
-        route = get_learned_route(exam_name) if exam_name else None
+        route = (get_seed_route(exam_name, None) or get_learned_route(exam_name)) if exam_name else None
         if not route:
             return {"success": False, "status": "no_route",
                     "message": f"'{exam_name or ''}'에 저장된 출처가 없습니다. naver_search로 공식 페이지를 찾은 뒤 fetch_page(source_type=search)로 읽으세요"}
@@ -2955,10 +3000,12 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     # Step 0: a learned route is simply the first page visited; if it is
     # already complete for this exam, nothing else is fetched.
     if exam_name and source_type != "user":
-        route = get_learned_route(exam_name)
+        route = get_seed_route(exam_name, start_url) or get_learned_route(exam_name)
         if route:
             ex.visit_learned(route)
-    if not ex.done():
+    if getattr(ex, "skipped", None) in ("seed", "seed_no_upcoming"):
+        pass  # 시작 경로 페이지에 다가오는 일정이 없음: 사이트 탐색 없이 그 페이지 일정과 공고 목록 안내를 돌려준다
+    elif not ex.done():
         hard = ex.explore()
         if hard is not None and not ex.best_page():
             return add_official(hard)
@@ -2973,7 +3020,12 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
             logger.exception("시험 complete 상태 저장 실패")
 
     def explore_notes(result: dict) -> dict:
-        if getattr(ex, "skipped", None):
+        if getattr(ex, "skipped", None) == "seed_no_upcoming":
+            result["explore_skipped"] = ex.skipped
+            result["next_action"] = ex.seed_note  # 다른 안내(검색 등)는 붙이지 않는다
+        elif getattr(ex, "skipped", None) == "seed":
+            result["explore_skipped"] = "seed"
+        elif getattr(ex, "skipped", None):
             result["explore_skipped"] = ex.skipped
             note = BOARD_POST_NEXT_ACTION_EVENTS if any(p.get("events") for p in ex.pages) else BOARD_POST_NEXT_ACTION
             result["next_action"] = note + (f" / {result['next_action']}" if result.get("next_action") else "")
@@ -3017,7 +3069,7 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     # Saved to 보관함 only when the events are this exam's (or no exam_name
     # was given) — a page about a different exam never lands under this name.
     _decorate_and_cache(events, final_url, source_type, exam_name, save=best["exam_matched"])
-    if best["exam_matched"] and (best["usable"] or complete or ex.is_schedule_info_page(best)):
+    if best["exam_matched"] and not best.get("seed") and (best["usable"] or complete or ex.is_schedule_info_page(best)):
         learnable = verified or (ex.verified_value(final_host) == "likely"
                                  and not _official.is_denied(final_host, (ex.official or {}).get("title", "")))
         _maybe_learn(exam_name, source_type, learnable, final_url, best["method"], complete, ex.learned_state,

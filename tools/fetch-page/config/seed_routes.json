@@ -1,0 +1,36 @@
+{
+  "_note": "시작 경로: 사람이 렌더링 화면의 직종명으로 확인해 넣은 공식 시험일정 페이지 (2026-12-07 확인). 간호조무사(c_2028)는 화면 제목에 직종명이 안 떠 보류.",
+  "sites": [
+    {
+      "domain": "kuksiwon.or.kr",
+      "no_upcoming_next_action": "다음 회차는 아직 공고되지 않았어요. 국시원 공고 목록(https://www.kuksiwon.or.kr/notice/brd/m_51/list.do?seq=51)에서 새 공고를 확인하세요",
+      "routes": {
+        "의사": "https://www.kuksiwon.or.kr/subcnt/c_2/1/view.do?seq=7",
+        "의사 실기": "https://www.kuksiwon.or.kr/subcnt/c_3/1/view.do?seq=7",
+        "의사실기": "https://www.kuksiwon.or.kr/subcnt/c_3/1/view.do?seq=7",
+        "치과의사": "https://www.kuksiwon.or.kr/subcnt/c_2003/1/view.do?seq=7",
+        "한의사": "https://www.kuksiwon.or.kr/subcnt/c_2004/1/view.do?seq=7",
+        "간호사": "https://www.kuksiwon.or.kr/subcnt/c_2005/1/view.do?seq=7",
+        "조산사": "https://www.kuksiwon.or.kr/subcnt/c_2006/1/view.do?seq=7",
+        "약사": "https://www.kuksiwon.or.kr/subcnt/c_2009/1/view.do?seq=7",
+        "한약사": "https://www.kuksiwon.or.kr/subcnt/c_2010/1/view.do?seq=7",
+        "임상병리사": "https://www.kuksiwon.or.kr/subcnt/c_2012/1/view.do?seq=7",
+        "방사선사": "https://www.kuksiwon.or.kr/subcnt/c_2013/1/view.do?seq=7",
+        "물리치료사": "https://www.kuksiwon.or.kr/subcnt/c_2014/1/view.do?seq=7",
+        "작업치료사": "https://www.kuksiwon.or.kr/subcnt/c_2015/1/view.do?seq=7",
+        "치과기공사": "https://www.kuksiwon.or.kr/subcnt/c_2016/1/view.do?seq=7",
+        "치과위생사": "https://www.kuksiwon.or.kr/subcnt/c_2017/1/view.do?seq=7",
+        "보건의료정보관리사": "https://www.kuksiwon.or.kr/subcnt/c_2018/1/view.do?seq=7",
+        "안경사": "https://www.kuksiwon.or.kr/subcnt/c_2019/1/view.do?seq=7",
+        "영양사": "https://www.kuksiwon.or.kr/subcnt/c_2020/1/view.do?seq=7",
+        "위생사": "https://www.kuksiwon.or.kr/subcnt/c_2021/1/view.do?seq=7",
+        "응급구조사": "https://www.kuksiwon.or.kr/subcnt/c_2022/1/view.do?seq=7",
+        "응급구조사 1급": "https://www.kuksiwon.or.kr/subcnt/c_2022/1/view.do?seq=7",
+        "응급구조사 2급": "https://www.kuksiwon.or.kr/subcnt/c_2022/1/view.do?seq=7",
+        "언어재활사": "https://www.kuksiwon.or.kr/subcnt/c_2024/1/view.do?seq=7",
+        "보건교육사": "https://www.kuksiwon.or.kr/subcnt/c_2026/1/view.do?seq=7",
+        "요양보호사": "https://www.kuksiwon.or.kr/subcnt/c_2027/1/view.do?seq=7"
+      }
+    }
+  ]
+}
