@@ -14,6 +14,7 @@ DEFAULT_ALLOW: list[str] = [
     "q-net.or.kr", "hrdkorea.or.kr", "kuksiwon.or.kr", "kywa.or.kr", "kofia.or.kr",
     "toeic.co.kr", "toeicswt.co.kr", "opic.or.kr", "teps.or.kr", "hsk-korea.co.kr", "jlpt.or.kr",
     "korcham.net", "kpc.or.kr", "hanja.re.kr", "dataq.or.kr",
+    "ihd.or.kr",  # 한국정보통신진흥협회 자격검정 (2026-12-07 사용자 요청)
     # 해외 기관이 직접 운영하는 시험 (2026-12-06 사용자 확인). 하위 도메인까지 공식이라 amazon.com·google.com·idp.com 전체는 넣지 않는다.
     "aws.amazon.com", "cloud.google.com", "learn.microsoft.com", "pmi.org", "cfainstitute.org", "ets.org",
     "ielts.org", "ielts.idp.com", "ieltskorea.org",  # IDP 아이엘츠 한국: ielts.idp.com/korea → ieltskorea.org

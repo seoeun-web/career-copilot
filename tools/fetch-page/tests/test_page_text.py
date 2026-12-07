@@ -17,3 +17,8 @@ for n in (5, 10):
         assert w in txt, (n, w)
     assert " | " in txt, n  # 표 줄
 print("ok")
+
+# ihd.or.kr는 공식 목록에 있다 (하위 도메인 포함), 비슷한 이름은 아니다
+assert server.is_verified_official("www.ihd.or.kr") and server.is_verified_official("ihd.or.kr")
+assert not server.is_verified_official("ihd.or.kr.example.com") and not server.is_verified_official("fakeihd.or.kr")
+print("ok official")
