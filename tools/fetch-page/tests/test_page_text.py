@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""page_text(메뉴·푸터 빼고 표 포함) self-check: `python3 tests/test_page_text.py` (네트워크 없음).
+fixture: https://www.ihd.or.kr/introducesubject5.do 원본 HTML (2026-12-07)."""
+import os
+import sys
+import tempfile
+
+os.environ["SCHEDULE_CACHE_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="fp-pt-"), "c.db")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import server  # noqa: E402
+
+html = open(os.path.join(HERE, "fixtures", "ihd_introducesubject5.html"), encoding="utf-8").read()
+txt = server.parse_page(html).read_text()[:server.PAGE_TEXT_MAX]
+for w in ("민간등록자격", "등록번호", "50,000", "70점"):  # 50,000·70점은 표 안에만 있다
+    assert w in txt, w
+assert " | " in txt  # 표 줄
+print("ok")
