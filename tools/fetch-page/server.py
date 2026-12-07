@@ -305,6 +305,8 @@ class PageParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.chunks: list[str] = []
+        # 읽기용 본문: 메뉴·머리말·푸터·팝업을 빼고 표는 제자리에 '칸 | 칸' 줄로 (sections·본문 반환용. 일정 추출은 chunks)
+        self.read_chunks: list[str] = []
         self.links: list[dict] = []
         self.main_password_input = False
         self.main_text_chars = 0  # non-whitespace text outside forms and site chrome
@@ -529,6 +531,7 @@ class PageParser(HTMLParser):
 
         if tag in BLOCK_TAGS:
             self.chunks.append("\n")
+            self.read_chunks.append("\n")
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -635,6 +638,9 @@ class PageParser(HTMLParser):
                 # 12.21"): that text belongs to the enclosing cell, so the
                 # dates keep the outer row (회차) and column (접수기간).
                 inline = self._table_depth > 1 and _is_layout_table(table_rows)
+                if not inline and not self._in_chrome():
+                    self.read_chunks.append("\n" + "\n".join(
+                        " | ".join(re.sub(r"\s+", " ", c["text"]).strip() for c in r) for r in table_rows) + "\n")
                 if not inline:
                     self.tables.append(
                         {"group": table_group, "rows": table_rows, "caption": table_caption, "popup": table_popup,
@@ -679,6 +685,7 @@ class PageParser(HTMLParser):
 
         if tag in BLOCK_TAGS:
             self.chunks.append("\n")
+            self.read_chunks.append("\n")
 
     def handle_data(self, data):
         if self._skip_depth:
@@ -699,6 +706,8 @@ class PageParser(HTMLParser):
             return
         if not self._form_depth and not self._in_chrome():
             self.main_text_chars += len("".join(data.split()))
+        if not self._table_depth and not self._in_chrome():
+            self.read_chunks.append(data)
         for entry in self._gtitle_stack:
             entry[2].append(data)
         for entry in self._tab_stack:
@@ -769,6 +778,13 @@ class PageParser(HTMLParser):
 
     def get_text(self) -> str:
         return "".join(self.chunks)
+
+    def read_text(self) -> str:
+        """메뉴·푸터를 걷어내고 표 칸을 제자리에 둔 본문. 줄마다 공백을 줄이고 빈 줄은 뺀다."""
+        # 메뉴를 nav·gnb로 표시하지 않은 사이트도 많다: 줄 전체가 짧은 링크 글자면 메뉴로 보고 뺀다 (표 줄은 남긴다)
+        menu = {t for t in (re.sub(r"\s+", " ", (l.get("text") or "")).strip() for l in self.links) if 0 < len(t) <= MENU_LINE_MAX}
+        lines = (re.sub(r"\s+", " ", ln).strip() for ln in "".join(self.read_chunks).split("\n"))
+        return "\n".join(ln for ln in lines if ln and (ln not in menu or " | " in ln))
 
     def grouped_lines(self) -> list[tuple[str, str, bool]]:
         """[(group, line_text, popup)] for every non-empty line of the
@@ -849,6 +865,8 @@ def parse_page(html_text: str) -> PageParser:
 
 
 TEXT_MAX_CHARS = 120
+PAGE_TEXT_MAX = 3000  # 날짜 없는 페이지에서 돌려줄 본문 글자 수 (page_text)
+MENU_LINE_MAX = 25  # 이보다 짧고 줄 전체가 링크 글자면 메뉴 줄로 본다 (read_text)
 
 
 def clip_text(line: str, pos: int, end_pos: int) -> str:
@@ -2745,11 +2763,12 @@ def read_sections(url: str, keywords: list) -> dict:
         except LookupError:
             html = body.decode("utf-8", errors="replace")
         page = parse_page(html)
-        text, method = page.get_text(), "static"
+        text, method = page.read_text() or page.get_text(), "static"
         if HEADLESS_AVAILABLE and (len(text) < 300 or find_sections(text, kws)[1]):  # 못 찾은 제목이 있으면 화면을 그려서 다시
             hl = _headless.render_and_sniff(final, override, timeout_s=20)
             if hl and hl.html and not hl.final_url.startswith("chrome-error"):
-                t2 = parse_page(hl.html).get_text()
+                p2 = parse_page(hl.html)
+                t2 = p2.read_text() or p2.get_text()
                 if len(find_sections(t2, kws)[1]) < len(find_sections(text, kws)[1]):  # 더 많은 제목을 찾았을 때만
                     text, method = t2, "headless"
     if not text:
@@ -3145,6 +3164,14 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         elif not complete and best["exam_matched"] and (dated := [d for ev in events if (d := _event_date(ev))]) \
                 and not any(d >= today for d in dated):
             result["status"] = "다가오는 일정 없음"  # right exam, but no date today or later (연도 없는 날짜는 판단하지 않음)
+    if not complete:  # 다가오는 일정을 다 못 찾았으면 요청한 페이지 본문(메뉴·푸터 빼고 표 포함)을 앞부분만 함께 준다
+        # (비공식 출처면 official_gate가 날짜를 비우므로, 수수료·합격기준·자격 구분 같은 본문은 이것뿐이다)
+        req = next((p for p in ex.pages if p.get("url") in (url, start_url) and p.get("page") is not None), best)
+        if req.get("page") is not None and hasattr(req["page"], "read_text") and (txt := req["page"].read_text()):
+            result["page_text"] = txt[:PAGE_TEXT_MAX]
+            if len(txt) > PAGE_TEXT_MAX:
+                result["page_text_truncated"] = True
+            result["page_text_url"] = req.get("final_url") or req.get("url")
     if exam_name:
         result["exam_matched"] = best["exam_matched"]
     if final_url != url and final_url != start_url:
