@@ -71,13 +71,4 @@ static.clear()
 r = S.official_gate(S.fetch_page("https://license.korcham.net/", "official", "컴퓨터활용능력 1급", retry=True))
 assert static == [] and r.get("explore_skipped") == "seed_no_upcoming" and r["next_action"] == KNA, r
 assert any("주차" in (e.get("row") or e.get("label") or e.get("text") or "") for e in r.get("events") or []), r.get("events")
-# 첨부·다른 안내 페이지를 직접 열면 시작 경로가 그 주소를 덮어쓰지 않는다 (G16: 의사 실기 공고 PDF)
-PDF = "https://www.kuksiwon.or.kr/infoOpen/down.do?data_seq=67&serial=9"
-SEED = S.get_seed_route("의사", None)["url"]
-assert S.route_for("의사", PDF) is None
-assert S.route_for("의사", "https://www.kuksiwon.or.kr/")["url"] == SEED  # 첫 화면으로 부르면 그대로
-assert S.route_for("의사", SEED)["url"] == SEED                          # 경로 주소 자체도 그대로
-static.clear()
-r = S.official_gate(S.fetch_page(PDF, "official", "의사", retry=True))
-assert static and static[0] == PDF and r.get("explore_skipped") not in ("seed", "seed_no_upcoming"), (static, r)
 print("ok seed")

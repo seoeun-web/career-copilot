@@ -2593,15 +2593,6 @@ def get_seed_route(exam_name: str, start_url: str | None) -> dict | None:
     return dict(route)
 
 
-def route_for(exam_name: str, start_url: str) -> dict | None:
-    """시작·학습 경로는 사이트 첫 화면(또는 그 경로 주소 자체)으로 부를 때만 쓴다.
-    첨부·다른 안내 페이지를 직접 열면 그 주소를 읽는다 (G16: 의사 실기 공고 PDF를 열었는데 '의사' 시작 경로를 돌려줬다)."""
-    route = get_seed_route(exam_name, start_url) or get_learned_route(exam_name)
-    if route and not is_widget_path(start_url) and normalize_url(route["url"]) != normalize_url(start_url):
-        return None
-    return route
-
-
 LEARNED_ROUTE_MAX_AGE_DAYS = 90  # 마지막으로 성공한 지 이보다 오래된 경로는 쓰지 않고 지운다
 
 
@@ -3109,12 +3100,26 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
 
     # Step 0: a learned route is simply the first page visited; if it is
     # already complete for this exam, nothing else is fetched.
+    direct = False
     if exam_name and source_type != "user":
-        if route := route_for(exam_name, start_url):
-            ex.visit_learned(route)
+        route = get_seed_route(exam_name, start_url) or get_learned_route(exam_name)
+        if route and (is_widget_path(start_url) or normalize_url(route["url"]) == start_url):
+            ex.visit_learned(route)  # 첫 화면(또는 경로 주소 자체)으로 불렀다: 시작·학습 경로
+        elif route and not is_board_post(start_url):
+            # 첨부나 다른 페이지를 직접 열었다(G16: 의사 실기 공고 PDF): 링크 탐색 없이 그 한 장만 읽는다.
+            # 일반 페이지에서 날짜가 0개일 때만 시작·학습 경로로 넘어간다 (첨부는 그 파일 결과 그대로)
+            direct = True
+            first = ex.visit(start_url)
+            if first is not None and "hard_terminal" in first:
+                return add_official(first["hard_terminal"])
+            if not ex.best_page() and (first or {}).get("method") not in ("pdf", "hwp", "hwpx"):
+                ex.visit_learned(route)
+                ok = bool(ex.best_page())
+                ex.attempts += [{"method": "요청한 페이지", "url": start_url, "ok": False, "reason": "날짜 0개"},
+                                {"method": "시작 경로", "url": route["url"], "ok": ok, "reason": "" if ok else "날짜 0개"}]
     if getattr(ex, "skipped", None) in ("seed", "seed_no_upcoming"):
         pass  # 시작 경로 페이지에 다가오는 일정이 없음: 사이트 탐색 없이 그 페이지 일정과 공고 목록 안내를 돌려준다
-    elif not ex.done():
+    elif not ex.done() and not direct:
         hard = ex.explore()
         if hard is not None and not ex.best_page():
             return add_official(hard)
