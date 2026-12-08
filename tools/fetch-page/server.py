@@ -920,6 +920,15 @@ def extract_line_events(lines: list[tuple], spans_fn) -> list[dict]:
     return events
 
 
+def document_events(text: str, spans_fn) -> list[dict]:
+    """첨부(PDF·HWP·HWPX) 본문 줄에서 날짜. 일정 읽기(visit_document)와 sections 모드 재시도가 같이 쓴다."""
+    lines = [("", re.sub(r"\s+", " ", ln).strip()) for ln in text.split("\n")]
+    return dedup_events(extract_line_events([ln for ln in lines if ln[1]], spans_fn))
+
+
+DOC_FALLBACK_TITLES = ["시험 일정", "원서 접수", "시험일", "합격자 발표"]
+
+
 def extract_labeled_segment_events(segments: list[dict], spans_fn) -> list[dict]:
     """정의 목록 (dl/dt/dd) events: each dd's text, labeled by its dt."""
     events = []
@@ -1917,6 +1926,7 @@ class _Explorer:
         self.skipped: str | None = None   # A: "board_post" / "seed_no_upcoming" when exploration was skipped
         self.seed_note = ""
         self.stopped: str | None = None   # F: "time" when the budget ran out before a complete page
+        self.attempts: list[dict] = []    # 날짜를 못 찾은 첨부를 다른 방법으로 다시 읽은 기록 (결과의 attempts)
 
     # -- helpers --
     def is_official(self, host: str) -> bool:
@@ -2055,14 +2065,33 @@ class _Explorer:
         if kind is None:
             return None
         if not text:
-            return {"url": url, "final_url": url, "method": kind, "events": [], "score": 0,
-                    "image_only": image_only, "page": None}
-        verified = self.is_official(urllib.parse.urlsplit(url).hostname or "")
-        lines = [("", re.sub(r"\s+", " ", ln).strip()) for ln in text.split("\n")]
-        lines = [ln for ln in lines if ln[1]]
-        events = dedup_events(extract_line_events(lines, self.spans_fn(verified)))
-        title = self.candidates.get(url, {}).get("text", "")
-        return self.make_page(url, url, kind, events, None, title)
+            rec = {"url": url, "final_url": url, "method": kind, "events": [], "score": 0,
+                   "image_only": image_only, "page": None}
+        else:
+            verified = self.is_official(urllib.parse.urlsplit(url).hostname or "")
+            events = document_events(text, self.spans_fn(verified))
+            rec = {**self.make_page(url, url, kind, events, None, self.candidates.get(url, {}).get("text", "")), "text": text}
+        if kind in ("hwp", "hwpx") and not rec["events"] and not self.best_page():
+            self.try_sibling_pdf(url, kind, "본문 글자를 읽지 못함" if not text else "날짜 0개")
+        return rec
+
+    def try_sibling_pdf(self, url: str, kind: str, why: str) -> None:
+        """HWP·HWPX에서 날짜를 못 읽었으면 같은 공고의 같은 이름 PDF 첨부를 읽는다 (그 공고 페이지에서 본 링크만)."""
+        stem = lambda t: re.sub(r"\.(hwpx?|pdf)\b.*$", "", t or "", flags=re.I).strip()
+        name = stem(self.candidates.get(url, {}).get("text"))
+        pdf = next((u for u, c in self.candidates.items() if name and u not in self.visited_urls
+                    and re.search(r"\.pdf\b", c["text"], re.I) and stem(c["text"]) == name), None)
+        self.attempts.append({"method": kind, "url": url, "ok": False, "reason": why})
+        if pdf is None:
+            self.attempts.append({"method": "같은 공고의 PDF", "ok": False, "reason": "같은 이름의 PDF 첨부가 없음"})
+            return
+        if self.remaining() <= 5:
+            self.attempts.append({"method": "같은 공고의 PDF", "url": pdf, "ok": False, "reason": "시간 한도"})
+            return
+        rec = self.visit(pdf, doc_hint=True)
+        ok = bool(rec and rec.get("events"))
+        self.attempts.append({"method": "같은 공고의 PDF", "url": pdf, "ok": ok,
+                              "reason": "" if ok else ("열지 못함" if rec is None else "날짜 0개")})
 
     def visit(self, url: str, doc_hint: bool = False) -> dict | None:
         """Visits one URL (page or attachment). Returns a page record, or
@@ -2788,7 +2817,10 @@ def read_sections(url: str, keywords: list) -> dict:
                     text, method = t2, "headless"
     if not text:
         why = "이미지로만 된 문서라 글자를 읽을 수 없습니다" if image_only else "본문 글자를 읽지 못했습니다"
-        return {**_result("읽을 수 없음", final, why), "method": method, "sections": [], "missing": kws}
+        res = {**_result("읽을 수 없음", final, why), "method": method, "sections": [], "missing": kws}
+        if kind is not None:
+            res["attempts"] = [{"method": kind, "ok": False, "reason": why}]
+        return res
     secs, missing = find_sections(text, kws)
     if missing:  # 제목이 없는 문서(보도자료 등): 그 낱말이 든 문단을 대신 돌려준다
         paras, missing = find_paragraphs(text, missing)
@@ -2800,8 +2832,21 @@ def read_sections(url: str, keywords: list) -> dict:
         secs += rows
     msg = "" if secs and not missing else (f"본문에서 찾지 못한 제목: {', '.join(missing)}. 제목을 다른 말로 바꿔 다시 부르거나, "
                                             "그 내용이 없는 문서일 수 있다고 안내하세요" if missing else "")
-    res = _result("읽음" if secs else "읽을 수 없음", final, msg, verified_official=is_verified_official(host))
-    return {**res, "method": method, "sections": secs, "missing": missing, "text_length": len(text)}
+    events, attempts = [], []
+    if missing and kind is not None:  # 첨부에서 제목을 못 찾았으면: 같은 본문에서 날짜를 한 번 더 (일정 읽기와 같은 방법)
+        today = datetime.now(KST).date()
+        events = document_events(text, lambda t, **kw: _dates.parse_date_spans(t, is_verified_official(host), today, **kw))
+        attempts = [{"method": f"{kind} 제목별 본문", "ok": False, "reason": f"못 찾은 제목: {', '.join(missing)}"},
+                    {"method": f"{kind} 날짜 읽기", "ok": bool(events), "reason": "" if events else "날짜 0개"}]
+        if events:
+            msg += f" 같은 문서에서 날짜 {len(events)}개를 읽어 events에 넣었습니다 (표에서 읽어 이름표가 없을 수 있음)"
+    shown, total = prioritize_events(events, datetime.now(KST).date(), MAX_EVENTS) if events else ([], 0)
+    res = _result("읽음" if secs or events else "읽을 수 없음", final, msg.strip(), events=shown, total_events=total,
+                  verified_official=is_verified_official(host))
+    res = {**res, "method": method, "sections": secs, "missing": missing, "text_length": len(text)}
+    if attempts:
+        res["attempts"] = attempts
+    return res
 
 
 # --- Q-Net 공지사항 (man004.do) ------------------------------------------------
@@ -3107,6 +3152,18 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
         result = _result("읽음" if read_ok else "읽을 수 없음", url, message, links=ex.response_links(None), verified_official=fail_verified)
         if read_ok:
             result["next_action"] = "이 페이지 본문은 sections로 다시 읽으세요. 예: 물은 내용의 낱말"
+        if (doc := next((p for p in ex.pages if p.get("text")), None)) is not None:
+            # 첨부를 읽었는데 날짜가 0개: 같은 본문을 sections 방법(제목별 본문)으로 한 번 더
+            secs, miss = find_sections(doc["text"], DOC_FALLBACK_TITLES)
+            if miss:
+                secs += find_paragraphs(doc["text"], miss)[0]
+            ex.attempts += [{"method": doc["method"], "url": doc["final_url"], "ok": False, "reason": "날짜 0개"},
+                            {"method": f"{doc['method']} 제목별 본문", "ok": bool(secs), "reason": "" if secs else "일정 제목이 없음"}]
+            if secs:
+                result.update({"상태": "읽음", "sections": secs,
+                               "message": "첨부에서 날짜를 찾지 못해 일정 제목이 있는 본문을 대신 돌려줍니다"})
+        if getattr(ex, "attempts", None):
+            result["attempts"] = ex.attempts
         result["complete"] = False
         result["visited"] = visited
         record_status(False, start_rec.get("final_url") or start_url)
@@ -3194,6 +3251,8 @@ def _fetch_page(url, source_type: str | None = None, exam_name: str | None = Non
     if best.get("learned"):
         result["learned_from"] = url
     result["visited"] = visited
+    if getattr(ex, "attempts", None):
+        result["attempts"] = ex.attempts
     if not best["exam_matched"]:
         result["message"] = f"'{exam_name}'에 해당하는 일정을 찾지 못해 페이지 전체 일정을 반환합니다"
     elif result.get("status") == "다음 회차 미공고":

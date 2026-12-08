@@ -62,7 +62,8 @@ def _hwp_text(body: bytes) -> str | None:
             f.write(body)
         try:
             out = subprocess.run(
-                [HWP5TXT, path], capture_output=True, timeout=HWP_TIMEOUT_S, check=False,
+                # 이 파이썬으로 돌린다: venv를 옮기면 스크립트 첫 줄(#!)의 옛 경로가 깨져 HWP가 전부 '읽지 못함'이 됐다
+                [sys.executable, HWP5TXT, path], capture_output=True, timeout=HWP_TIMEOUT_S, check=False,
             )
         except (subprocess.TimeoutExpired, OSError):
             return None
