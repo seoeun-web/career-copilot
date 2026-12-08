@@ -179,7 +179,7 @@ except N.EditError as e:
 # 노트 action: 모르는 action은 거부, action="create"는 그냥 저장으로
 S.get_notion_token = lambda: "t"
 S.get_notes_root_page_id = lambda: P
-assert "노트 action 값이 올바르지 않습니다" in S.save_record({"type": "노트", "action": "explode", "page_url": "https://x"})["message"]
-assert S.save_record({"type": "노트", "action": "create", "content": ""})["message"] == "저장 실패: content 값이 올바르지 않습니다"
+# save_record type="노트" is refused before validation now (operator Notion is off-limits; see test_blocked_types.py).
+assert "notion_note" in S.save_record({"type": "노트", "action": "explode", "page_url": "https://x"})["message"]
 assert {t["id"] for t in S.list_record({"type": "템플릿"})["rows"]} == {"cert-prep", "project-retro", "exam-schedule", "weekly-plan"}
 print("ok")

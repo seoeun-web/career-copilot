@@ -893,8 +893,18 @@ def list_pages(token: str, root_page_id: str, page_path) -> dict:
 # --- top-level dispatch -------------------------------------------------
 
 
+# This server holds the operator's Notion key, so any Dify user calling these types would read or write
+# the operator's workspace. Users have their own per-user tools (job_api_test notion_*).
+BLOCKED_SAVE_TYPES = {"일정", "노트"}
+BLOCKED_LIST_TYPES = {"일정", "노트", "페이지", "노트 내용", "구분"}
+USE_USER_TOOLS = ("운영자 노션은 쓰지 않습니다. 사용자 노션 도구를 쓰세요: 노트 저장은 notion_note, 일정 저장은 notion_schedule_save, "
+                  "일정 보기는 notion_schedule_list, 페이지 찾기는 notion_pages, 페이지 읽기는 notion_read, 기록 확인은 notion_user_context.")
+
+
 def save_record(data: dict) -> dict:
     rtype = data.get("type")
+    if rtype in BLOCKED_SAVE_TYPES:
+        return save_fail(USE_USER_TOOLS)
 
     if rtype == "일정":
         try:
@@ -961,6 +971,8 @@ def save_record(data: dict) -> dict:
 
 def list_record(data: dict) -> dict:
     rtype = data.get("type")
+    if rtype in BLOCKED_LIST_TYPES:
+        return list_fail(USE_USER_TOOLS)
 
     if rtype == "일정":
         try:
