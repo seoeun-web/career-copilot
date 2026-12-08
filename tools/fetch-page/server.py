@@ -2209,7 +2209,11 @@ class _Explorer:
                 events = []
             rec = self.make_page(route["url"], route["url"], "json", events, None, "", json_sourced=True, learned=True)
         else:
-            page = parse_page(body.decode("utf-8", "replace"))
+            try:
+                text = body.decode("utf-8")
+            except UnicodeDecodeError:  # shortcut: 한국 공공 사이트는 UTF-8 아니면 EUC-KR(CP949) — 다른 인코딩이 나오면 meta charset을 읽을 것
+                text = body.decode("cp949", "replace")
+            page = parse_page(text)
             events, _ = _extract_events_from_page(page, spans)
             method = "headless" if route["method"] == "headless" else "html"
             rec = self.make_page(route["url"], route["url"], method, events, page, page.page_title, learned=True)
@@ -2218,7 +2222,9 @@ class _Explorer:
             rec["exam_matched"] = True  # 사람이 확인한 그 시험의 페이지 (국시원은 직종명을 JS로 넣어 HTML로는 못 맞춘다)
             rec["seed"] = True
             # 시작 경로 페이지가 답: 사이트 탐색은 하지 않는다. 시험일이 모두 지났으면 공고 목록 안내만 붙인다.
-            if not rec["events"] or _last_round(rec["events"], self.today):
+            # 시험일 칸이 없는 페이지(컴활 주차표 등)도 날짜가 모두 지났으면 다가오는 일정 없음으로 본다
+            if (not rec["events"] or _last_round(rec["events"], self.today)
+                    or all((d := _event_date(e)) is None or d < self.today for e in rec["events"])):
                 self.learned_state = self.skipped = "seed_no_upcoming"
                 self.seed_note = route.get("next_action", "")
             else:
@@ -2470,6 +2476,9 @@ def _cached_response(url, exam_name, source_type) -> dict | None:
 
 def _store_response(url, exam_name, source_type, result: dict) -> None:
     if not result.get("success") or not isinstance(url, str):
+        return
+    # 읽지 못했거나 시간 한도로 탐색을 멈춘 결과는 다음 호출에서 다시 해 본다 (실패를 10분 동안 되풀이하지 않게)
+    if result.get("상태") == "읽을 수 없음" or result.get("explore_stopped"):
         return
     now = time.monotonic()
     urls = {url, result.get("final_url")}

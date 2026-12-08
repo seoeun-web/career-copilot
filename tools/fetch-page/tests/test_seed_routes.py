@@ -45,4 +45,30 @@ assert S.get_learned_route("간호사") is None  # 시작 경로 페이지는 �
 S.is_verified_official = lambda host: False
 r = S.official_gate(S.fetch_page("https://www.kuksiwon.or.kr/", "official", "간호사", retry=True))
 assert not r.get("events"), r.get("events")
+# 컴활(대한상공회의소): 상시 안내는 중계 서버 getExamSchedule의 always_open(ALWAYS_GUIDE)과 같은 문구 + 상시 접수 링크
+KC = "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21"
+for n in ("컴퓨터활용능력", "컴퓨터활용능력 1급", "컴활 2급", "컴퓨터활용능력 2급 필기"):
+    assert S.get_seed_route(n, "https://license.korcham.net/")["url"] == KC, n
+assert S.get_seed_route("컴퓨터활용능력", "https://www.kuksiwon.or.kr/") is None
+KNA = S.get_seed_route("컴활", None)["next_action"]
+assert KNA.startswith("상시검정 종목이라 정해진 회차 일정이 없음") and KNA.endswith("license.korcham.net/ex/dailyExam_join.do")
+
+# 응답 캐시: 읽지 못했거나 시간 한도로 멈춘 결과는 저장하지 않고, 읽은 결과(날짜를 지운 비공식 결과 포함)만 저장
+S._response_cache.clear()
+S._store_response("https://a.example/1", "x", "official", {"success": True, "상태": "읽을 수 없음"})
+S._store_response("https://a.example/2", "x", "official", {"success": True, "상태": "읽음", "explore_stopped": "time"})
+S._store_response("https://a.example/3", "x", "official", {"success": True, "상태": "읽음", "events": []})
+assert S._cached_response("https://a.example/1", "x", "official") is None
+assert S._cached_response("https://a.example/2", "x", "official") is None
+assert S._cached_response("https://a.example/3", "x", "official")["cached"] is True
+# CP949 페이지 + 시험일 칸 없이 지난 주차만 있는 표(컴활 실제 모양): 글자가 깨지지 않고, 지난 날짜를 다음 시험으로 내지 않는다
+KPAGE = ("<html><head><meta charset='euc-kr'><title>종목소개 시험일정</title></head><body><h5>컴퓨터활용능력 시험일정</h5>"
+         "<table><tr><th>회차</th><th>접수기간</th><th>합격발표</th></tr>"
+         "<tr><td>2025년 1주차</td><td>2025-01-01 ~ 2025-01-07</td><td>2025-01-21</td></tr></table></body></html>").encode("cp949")
+S._fetch_plain_bytes = lambda *a, **k: KPAGE
+S.is_verified_official = lambda host: True
+static.clear()
+r = S.official_gate(S.fetch_page("https://license.korcham.net/", "official", "컴퓨터활용능력 1급", retry=True))
+assert static == [] and r.get("explore_skipped") == "seed_no_upcoming" and r["next_action"] == KNA, r
+assert any("주차" in (e.get("row") or e.get("label") or e.get("text") or "") for e in r.get("events") or []), r.get("events")
 print("ok seed")

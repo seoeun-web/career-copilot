@@ -1,5 +1,5 @@
 {
-  "_note": "시작 경로: 사람이 렌더링 화면의 직종명으로 확인해 넣은 공식 시험일정 페이지 (2026-12-07 확인). 간호조무사(c_2028)는 화면 제목에 직종명이 안 떠 보류.",
+  "_note": "시작 경로: 사람이 렌더링 화면의 직종명으로 확인해 넣은 공식 시험일정 페이지 (2026-12-07 확인). 간호조무사(c_2028)는 화면 제목에 직종명이 안 떠 보류. 컴활(korcham cd=0103)은 2026-12-08 화면 제목 '컴퓨터활용능력 시험일정'으로 확인.",
   "sites": [
     {
       "domain": "kuksiwon.or.kr",
@@ -30,6 +30,22 @@
         "언어재활사": "https://www.kuksiwon.or.kr/subcnt/c_2024/1/view.do?seq=7",
         "보건교육사": "https://www.kuksiwon.or.kr/subcnt/c_2026/1/view.do?seq=7",
         "요양보호사": "https://www.kuksiwon.or.kr/subcnt/c_2027/1/view.do?seq=7"
+      }
+    },
+    {
+      "domain": "korcham.net",
+      "no_upcoming_next_action": "상시검정 종목이라 정해진 회차 일정이 없음. 공식 접수 페이지에서 원하는 날짜·시험장을 골라 접수: https://license.korcham.net/ex/dailyExam_join.do",
+      "routes": {
+        "컴퓨터활용능력": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴퓨터활용능력 1급": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴퓨터활용능력 2급": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴활": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴활 1급": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴활 2급": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴퓨터활용능력 1급 필기": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴퓨터활용능력 1급 실기": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴퓨터활용능력 2급 필기": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21",
+        "컴퓨터활용능력 2급 실기": "https://license.korcham.net/co/examguide03.do?cd=0103&mm=21"
       }
     }
   ]
